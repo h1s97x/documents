@@ -14,13 +14,17 @@ import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.DocumentSorter
 import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.MarkdownParser
+import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentList
 import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
+import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
+import com.zenkit.documents.domain.UnsupportedReason
 import com.zenkit.documents.domain.ViewMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +51,33 @@ data class RecentDocument(
     val openedAt: Long,
 )
 
+/** 文本 / Markdown / Word 阅读器加载出的内容。 */
+sealed interface ReaderContent {
+    /** 纯文本与 DOCX 提取出的纯文本；[encodingName] 为识别出的编码，DOCX 为 null。 */
+    data class Text(
+        val text: String,
+        val encodingName: String?,
+        val truncated: Boolean,
+    ) : ReaderContent
+
+    data class Markdown(
+        val blocks: List<MdBlock>,
+        val encodingName: String?,
+        val truncated: Boolean,
+    ) : ReaderContent
+
+    data class Unsupported(val reason: UnsupportedReason) : ReaderContent
+}
+
+/** 文本 / Markdown / Word 阅读器的加载状态。 */
+data class ReaderState(
+    val path: String,
+    val title: String,
+    val kind: DocumentKind,
+    val loading: Boolean = true,
+    val content: ReaderContent? = null,
+)
+
 /** 单页应用的完整界面状态，由 [DocumentsViewModel] 的单个 StateFlow 暴露。 */
 data class DocumentsUiState(
     val hasAccess: Boolean = false,
@@ -67,6 +98,8 @@ data class DocumentsUiState(
     val recents: List<RecentEntry> = emptyList(),
     val recentDocs: List<RecentDocument> = emptyList(),
     val route: Route = Route.Home,
+    val reader: ReaderState? = null,
+    val settingsOpen: Boolean = false,
     val infoEntry: DocumentEntry? = null,
     val message: String? = null,
 )
@@ -90,6 +123,7 @@ class DocumentsViewModel(
     val state: StateFlow<DocumentsUiState> = _state.asStateFlow()
 
     private var scanJob: Job? = null
+    private var readerJob: Job? = null
     private var indexValid = false
 
     init {
@@ -200,6 +234,14 @@ class DocumentsViewModel(
 
     // ---------- 阅读设置 ----------
 
+    fun openSettings() {
+        _state.update { it.copy(settingsOpen = true) }
+    }
+
+    fun closeSettings() {
+        _state.update { it.copy(settingsOpen = false) }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         if (_state.value.themeMode == mode) return
         updateSettings { it.copy(themeMode = mode) }
@@ -227,8 +269,13 @@ class DocumentsViewModel(
         }
         val updated = RecentList.record(_state.value.recents, entry.path, now())
         recentStore.save(updated)
-        val route = if (entry.kind == DocumentKind.PDF) Route.PdfReader(entry.path) else Route.Reader(entry.path)
-        _state.update { it.copy(recents = updated, route = route) }
+        if (entry.kind == DocumentKind.PDF) {
+            readerJob?.cancel()
+            _state.update { it.copy(recents = updated, route = Route.PdfReader(entry.path), reader = null) }
+        } else {
+            _state.update { it.copy(recents = updated, route = Route.Reader(entry.path)) }
+            loadReader(entry)
+        }
         refreshRecentDocs()
     }
 
@@ -238,7 +285,9 @@ class DocumentsViewModel(
     }
 
     fun back() {
-        _state.update { if (it.route == Route.Home) it else it.copy(route = Route.Home) }
+        if (_state.value.route == Route.Home) return
+        readerJob?.cancel()
+        _state.update { it.copy(route = Route.Home, reader = null) }
     }
 
     fun showInfo(entry: DocumentEntry) {
@@ -254,6 +303,62 @@ class DocumentsViewModel(
     }
 
     // ---------- 内部工具 ----------
+
+    /** 在后台读取文本类文档并解析出阅读内容；切回或打开新文档时结果自动丢弃。 */
+    private fun loadReader(entry: DocumentEntry) {
+        readerJob?.cancel()
+        _state.update {
+            it.copy(reader = ReaderState(path = entry.path, title = entry.name, kind = entry.kind))
+        }
+        readerJob = workScope.launch {
+            val content = withContext(io) {
+                runCatching { readContent(entry) }
+                    .getOrElse { ReaderContent.Unsupported(UnsupportedReason.READ_FAILED) }
+            }
+            if (!isActive) return@launch
+            _state.update { s ->
+                val current = s.reader
+                if (current != null && current.path == entry.path) {
+                    s.copy(reader = current.copy(loading = false, content = content))
+                } else {
+                    s
+                }
+            }
+        }
+    }
+
+    private fun readContent(entry: DocumentEntry): ReaderContent = when (entry.kind) {
+        DocumentKind.TEXT -> textContent(repository.readTextDocument(entry.path))
+        DocumentKind.MARKDOWN -> when (val result = repository.readTextDocument(entry.path)) {
+            is TextLoadResult.Success -> ReaderContent.Markdown(
+                blocks = MarkdownParser.parse(result.text),
+                encodingName = result.encoding?.displayName,
+                truncated = result.truncated,
+            )
+
+            is TextLoadResult.Failure -> ReaderContent.Unsupported(result.reason)
+        }
+
+        DocumentKind.WORD -> if (entry.extension == "docx") {
+            textContent(repository.readWordDocument(entry.path))
+        } else {
+            // .doc / .wps / .rtf 旧版格式不做解析，提示用户使用其他应用打开
+            ReaderContent.Unsupported(UnsupportedReason.LEGACY_DOC)
+        }
+
+        // PDF 走独立阅读器；其他格式暂不支持应用内查看
+        DocumentKind.PDF, DocumentKind.OTHER -> ReaderContent.Unsupported(UnsupportedReason.READ_FAILED)
+    }
+
+    private fun textContent(result: TextLoadResult): ReaderContent = when (result) {
+        is TextLoadResult.Success -> ReaderContent.Text(
+            text = result.text,
+            encodingName = result.encoding?.displayName,
+            truncated = result.truncated,
+        )
+
+        is TextLoadResult.Failure -> ReaderContent.Unsupported(result.reason)
+    }
 
     private fun derive(state: DocumentsUiState): DocumentsUiState = state.copy(
         visible = DocumentSorter.visible(state.documents, state.query, state.filter, state.sortOrder),

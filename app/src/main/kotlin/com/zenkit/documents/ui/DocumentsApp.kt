@@ -98,11 +98,21 @@ fun DocumentsApp(
                             viewModel = viewModel,
                         )
 
-                        is Route.Reader -> RoutePlaceholder(path = route.path, onBack = viewModel::back)
+                        is Route.Reader -> ReaderScreen(state = state, viewModel = viewModel)
                         is Route.PdfReader -> RoutePlaceholder(path = route.path, onBack = viewModel::back)
                     }
                 }
             }
+        }
+        if (state.settingsOpen) {
+            ReaderSettingsSheet(
+                fontSizeSp = state.fontSizeSp,
+                themeMode = state.themeMode,
+                onDecreaseFontSize = viewModel::decreaseFontSize,
+                onIncreaseFontSize = viewModel::increaseFontSize,
+                onThemeMode = viewModel::setThemeMode,
+                onDismiss = viewModel::closeSettings,
+            )
         }
     }
 }
@@ -113,7 +123,7 @@ private fun sectionOf(route: Route): Int = when (route) {
     is Route.PdfReader -> 2
 }
 
-/** 阅读器占位骨架：后续提交分别替换为文本 / Markdown 阅读器与 PDF 阅读器。 */
+/** PDF 阅读器占位骨架：后续提交替换为逐页渲染与页面搜索。 */
 @Composable
 private fun RoutePlaceholder(path: String, onBack: () -> Unit) {
     val palette = LocalDocumentsPalette.current

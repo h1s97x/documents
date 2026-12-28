@@ -92,6 +92,12 @@ fun HomeScreen(
                             .staggeredEntrance(0, stepMillis = 0),
                     )
                     HeaderIconButton(
+                        icon = DocIconKind.Settings,
+                        contentDescription = "阅读设置",
+                        onClick = viewModel::openSettings,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    HeaderIconButton(
                         icon = DocIconKind.Refresh,
                         contentDescription = "刷新文档",
                         onClick = viewModel::refresh,

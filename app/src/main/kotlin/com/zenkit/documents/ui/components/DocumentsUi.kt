@@ -143,6 +143,35 @@ fun HeaderIconButton(
     }
 }
 
+/** 圆形文字按钮：字号调节等 +/− 步骤按钮，禁用态降低对比度。 */
+@Composable
+fun RoundTextButton(
+    label: String,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(palette.surfaceHigh)
+            .border(1.dp, palette.hairline, CircleShape)
+            .pressClickable(enabled = enabled, role = Role.Button, pressedScale = 0.88f, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (enabled) palette.text else palette.muted.copy(alpha = 0.45f),
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 fun DocumentBadge(
     kind: DocumentKind,
@@ -452,6 +481,46 @@ fun FilterPill(
             color = countColor,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+        )
+    }
+}
+
+/** 纯文字选择胶囊（不带计数），用于设置里的单选组，如主题模式。 */
+@Composable
+fun ChoicePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    val background by animateColorAsState(
+        targetValue = if (selected) palette.accent else palette.surfaceHigh,
+        animationSpec = tween(durationMillis = 180),
+        label = "choicePillBg",
+    )
+    val foreground by animateColorAsState(
+        targetValue = if (selected) palette.onAccent else palette.body,
+        animationSpec = tween(durationMillis = 180),
+        label = "choicePillFg",
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .clip(DocumentsShapes.Pill)
+            .background(background)
+            .then(if (selected) Modifier else Modifier.border(1.dp, palette.hairline, DocumentsShapes.Pill))
+            .pressClickable(role = Role.RadioButton, pressedScale = 0.94f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = foreground,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
         )
     }
 }

@@ -1,0 +1,552 @@
+package com.zenkit.documents.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.zenkit.documents.domain.DocumentKind
+import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.MdBlock
+import com.zenkit.documents.domain.MdInline
+import com.zenkit.documents.domain.UnsupportedReason
+import com.zenkit.documents.ui.components.DocIconKind
+import com.zenkit.documents.ui.components.DocumentBadge
+import com.zenkit.documents.ui.components.DocumentsBackdrop
+import com.zenkit.documents.ui.components.DocumentsLoading
+import com.zenkit.documents.ui.components.EmptyState
+import com.zenkit.documents.ui.components.HeaderIconButton
+import com.zenkit.documents.ui.components.RoundTextButton
+import com.zenkit.documents.ui.components.ThinDivider
+import com.zenkit.documents.ui.components.label
+import com.zenkit.documents.ui.theme.DocumentsPalette
+import com.zenkit.documents.ui.theme.DocumentsShapes
+import com.zenkit.documents.ui.theme.LocalDocumentsPalette
+
+/**
+ * 文本类文档阅读器：纯文本 / Markdown / DOCX 纯文本，以及旧版格式与其他格式的不支持提示。
+ * 字号跟随首页「阅读设置」，底部展示识别出的编码与字号调节按钮。
+ */
+@Composable
+fun ReaderScreen(
+    state: DocumentsUiState,
+    viewModel: DocumentsViewModel,
+) {
+    val palette = LocalDocumentsPalette.current
+    val reader = state.reader
+    val content = reader?.content
+    val readable = content is ReaderContent.Text || content is ReaderContent.Markdown
+
+    DocumentsBackdrop {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentColor = palette.text,
+            topBar = {
+                ReaderTopBar(reader = reader, onBack = viewModel::back)
+            },
+            bottomBar = {
+                if (readable) {
+                    val encodingName = when (content) {
+                        is ReaderContent.Text -> content.encodingName
+                        is ReaderContent.Markdown -> content.encodingName
+                    }
+                    val truncated = when (content) {
+                        is ReaderContent.Text -> content.truncated
+                        is ReaderContent.Markdown -> content.truncated
+                    }
+                    ReaderBottomBar(
+                        encodingName = encodingName,
+                        truncated = truncated,
+                        fontSizeSp = state.fontSizeSp,
+                        onDecrease = viewModel::decreaseFontSize,
+                        onIncrease = viewModel::increaseFontSize,
+                    )
+                }
+            },
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                when {
+                    reader == null -> Unit
+                    reader.loading || content == null -> DocumentsLoading(
+                        text = "正在读取文档…",
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+
+                    content is ReaderContent.Unsupported -> UnsupportedView(
+                        kind = reader.kind,
+                        reason = content.reason,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+
+                    content is ReaderContent.Text -> TextDocumentView(
+                        content = content,
+                        fontSizeSp = state.fontSizeSp,
+                    )
+
+                    content is ReaderContent.Markdown -> MarkdownDocumentView(
+                        blocks = content.blocks,
+                        fontSizeSp = state.fontSizeSp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderTopBar(reader: ReaderState?, onBack: () -> Unit) {
+    val palette = LocalDocumentsPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeaderIconButton(
+            icon = DocIconKind.Back,
+            contentDescription = "返回",
+            onClick = onBack,
+        )
+        if (reader != null) {
+            Spacer(Modifier.width(10.dp))
+            DocumentBadge(kind = reader.kind, size = 34.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = reader.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = reader.kind.label(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderBottomBar(
+    encodingName: String?,
+    truncated: Boolean,
+    fontSizeSp: Int,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 18.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            if (encodingName != null) {
+                Surface(
+                    shape = DocumentsShapes.Pill,
+                    color = palette.surfaceAlt,
+                    border = BorderStroke(1.dp, palette.hairline),
+                ) {
+                    Text(
+                        text = "编码 $encodingName",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.body,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+            if (truncated) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "内容较长，仅显示前部分",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RoundTextButton(
+                label = "A−",
+                contentDescription = "减小字号",
+                enabled = fontSizeSp > FontSizeSpec.MIN,
+                onClick = onDecrease,
+            )
+            Text(
+                text = "${fontSizeSp}sp",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.muted,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            RoundTextButton(
+                label = "A+",
+                contentDescription = "增大字号",
+                enabled = fontSizeSp < FontSizeSpec.MAX,
+                onClick = onIncrease,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnsupportedView(
+    kind: DocumentKind,
+    reason: UnsupportedReason,
+    modifier: Modifier = Modifier,
+) {
+    val (title, description) = when {
+        kind == DocumentKind.OTHER -> "暂不支持预览此格式" to
+            "表格、演示文稿、电子书等格式暂不支持应用内查看，可返回首页查看文件信息，或使用其他应用打开。"
+        reason == UnsupportedReason.LEGACY_DOC -> "旧版 Office 文档暂不支持预览" to
+            "请将文件另存为 .docx 后再查看，或使用其他应用打开。"
+        reason == UnsupportedReason.TOO_LARGE -> "文件过大，暂不支持预览" to
+            "为保持流畅，应用内只读取有限大小的文档。可使用其他应用打开该文件。"
+        else -> "无法读取该文档" to
+            "文件可能已损坏、被移动，或内容无法识别。可返回首页刷新后重试。"
+    }
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        EmptyState(
+            title = title,
+            description = description,
+            icon = DocIconKind.Warning,
+        )
+    }
+}
+
+@Composable
+private fun TextDocumentView(
+    content: ReaderContent.Text,
+    fontSizeSp: Int,
+) {
+    val palette = LocalDocumentsPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        SelectionContainer {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = DocumentsShapes.Panel,
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.hairline),
+            ) {
+                if (content.text.isEmpty()) {
+                    Text(
+                        text = "（空文档）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                        modifier = Modifier.padding(18.dp),
+                    )
+                } else {
+                    Text(
+                        text = content.text,
+                        style = TextStyle(
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * 1.65f).sp,
+                            color = palette.body,
+                        ),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun MarkdownDocumentView(
+    blocks: List<MdBlock>,
+    fontSizeSp: Int,
+) {
+    val palette = LocalDocumentsPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        SelectionContainer {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = DocumentsShapes.Panel,
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.hairline),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (blocks.isEmpty()) {
+                        Text(
+                            text = "（空文档）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                        )
+                    } else {
+                        blocks.forEach { block ->
+                            MarkdownBlockView(block = block, fontSizeSp = fontSizeSp)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun MarkdownBlockView(
+    block: MdBlock,
+    fontSizeSp: Int,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    val bodySize = fontSizeSp.sp
+    val bodyStyle = TextStyle(
+        fontSize = bodySize,
+        lineHeight = (fontSizeSp * 1.65f).sp,
+        color = palette.body,
+    )
+    when (block) {
+        is MdBlock.Heading -> {
+            val size = headingSize(block.level, fontSizeSp)
+            val text = remember(block.inlines, size) { buildInline(block.inlines, palette, size.sp) }
+            Text(
+                text = text,
+                style = TextStyle(
+                    fontSize = size.sp,
+                    lineHeight = (size * 1.35f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.text,
+                ),
+                modifier = modifier,
+            )
+        }
+
+        is MdBlock.Paragraph -> {
+            val text = remember(block.inlines, fontSizeSp) { buildInline(block.inlines, palette, bodySize) }
+            Text(text = text, style = bodyStyle, modifier = modifier)
+        }
+
+        is MdBlock.BulletList -> {
+            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                block.items.forEach { item ->
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(
+                            text = "•",
+                            style = bodyStyle,
+                            color = palette.accent,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(16.dp),
+                        )
+                        val text = remember(item, fontSizeSp) { buildInline(item, palette, bodySize) }
+                        Text(
+                            text = text,
+                            style = bodyStyle,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        is MdBlock.OrderedList -> {
+            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                block.items.forEachIndexed { index, item ->
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(
+                            text = "${block.start + index}.",
+                            style = bodyStyle,
+                            color = palette.muted,
+                            modifier = Modifier.width(28.dp),
+                        )
+                        val text = remember(item, fontSizeSp) { buildInline(item, palette, bodySize) }
+                        Text(
+                            text = text,
+                            style = bodyStyle,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        is MdBlock.CodeBlock -> {
+            val codeSize = (fontSizeSp - 2).coerceAtLeast(10)
+            Surface(
+                modifier = modifier.fillMaxWidth(),
+                shape = DocumentsShapes.Inner,
+                color = palette.surfaceAlt,
+                border = BorderStroke(1.dp, palette.hairline),
+            ) {
+                Text(
+                    text = block.code,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = codeSize.sp,
+                        lineHeight = (codeSize * 1.55f).sp,
+                        color = palette.body,
+                    ),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(12.dp),
+                )
+            }
+        }
+
+        is MdBlock.Quote -> {
+            Row(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .clip(DocumentsShapes.Pill)
+                        .background(palette.accent.copy(alpha = 0.65f)),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    block.blocks.forEach { child ->
+                        MarkdownBlockView(block = child, fontSizeSp = fontSizeSp)
+                    }
+                }
+            }
+        }
+
+        MdBlock.Divider -> ThinDivider(modifier = modifier.padding(vertical = 4.dp))
+    }
+}
+
+private fun headingSize(level: Int, baseSp: Int): Int = when (level) {
+    1 -> baseSp + 10
+    2 -> baseSp + 6
+    3 -> baseSp + 3
+    else -> baseSp + 1
+}
+
+private fun buildInline(inlines: List<MdInline>, palette: DocumentsPalette, baseSize: TextUnit): AnnotatedString =
+    buildAnnotatedString { appendInline(inlines, palette, baseSize) }
+
+private fun AnnotatedString.Builder.appendInline(
+    inlines: List<MdInline>,
+    palette: DocumentsPalette,
+    baseSize: TextUnit,
+) {
+    inlines.forEach { inline ->
+        when (inline) {
+            is MdInline.Text -> append(inline.text)
+            is MdInline.Bold -> {
+                pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.text))
+                appendInline(inline.children, palette, baseSize)
+                pop()
+            }
+
+            is MdInline.Italic -> {
+                pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                appendInline(inline.children, palette, baseSize)
+                pop()
+            }
+
+            is MdInline.Code -> {
+                pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = (baseSize.value * 0.92f).sp,
+                        background = palette.surfaceAlt,
+                        color = palette.text,
+                    ),
+                )
+                append(inline.text)
+                pop()
+            }
+
+            is MdInline.Link -> {
+                withLink(
+                    LinkAnnotation.Url(
+                        url = inline.url,
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = palette.accent,
+                                textDecoration = TextDecoration.Underline,
+                            ),
+                        ),
+                    ),
+                ) {
+                    appendInline(inline.children, palette, baseSize)
+                }
+            }
+
+            is MdInline.Strike -> {
+                pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
+                appendInline(inline.children, palette, baseSize)
+                pop()
+            }
+
+            MdInline.LineBreak -> append('\n')
+        }
+    }
+}

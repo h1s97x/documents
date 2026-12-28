@@ -3,13 +3,16 @@ package com.zenkit.documents.ui
 import com.zenkit.documents.domain.CategoryFilter
 import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.DocumentIndex
+import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
+import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
 import com.zenkit.documents.domain.UnsupportedReason
@@ -32,6 +35,11 @@ class DocumentsViewModelTest {
         var scanError: Exception? = null
         var scanCalls = 0
         val existing = mutableSetOf<String>()
+        var textResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        var wordResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        var textError: Exception? = null
+        var textCalls = 0
+        var wordCalls = 0
 
         fun publish(docs: List<DocumentEntry>, truncated: Boolean = false) {
             index = DocumentIndex(docs, truncated, docs.size)
@@ -49,11 +57,16 @@ class DocumentsViewModelTest {
             return index
         }
 
-        override fun readTextDocument(path: String): TextLoadResult =
-            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        override fun readTextDocument(path: String): TextLoadResult {
+            textCalls++
+            textError?.let { throw it }
+            return textResult
+        }
 
-        override fun readWordDocument(path: String): TextLoadResult =
-            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        override fun readWordDocument(path: String): TextLoadResult {
+            wordCalls++
+            return wordResult
+        }
 
         override fun readPdfTextPages(path: String): List<String> = emptyList()
 
@@ -510,6 +523,179 @@ class DocumentsViewModelTest {
 
         assertEquals(1, vm.state.value.recentDocs.size)
         assertEquals(0, recents.saveCalls)
+    }
+
+    // ---------- 文本 / Markdown / Word 阅读器 ----------
+
+    @Test
+    fun openTextDocumentLoadsDecodedTextIntoReader() {
+        val repository = FakeRepository()
+        val entry = doc("notes.txt")
+        repository.publish(listOf(entry))
+        repository.textResult = TextLoadResult.Success("你好，文档", TextEncoding.UTF_8, truncated = true)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(entry)
+
+        val reader = vm.state.value.reader
+        assertTrue(reader != null)
+        assertEquals(entry.path, reader.path)
+        assertEquals("notes.txt", reader.title)
+        assertEquals(DocumentKind.TEXT, reader.kind)
+        assertFalse(reader.loading)
+        val content = reader.content as ReaderContent.Text
+        assertEquals("你好，文档", content.text)
+        assertEquals(TextEncoding.UTF_8.displayName, content.encodingName)
+        assertTrue(content.truncated)
+        assertEquals(1, repository.textCalls)
+        assertEquals(0, repository.wordCalls)
+    }
+
+    @Test
+    fun openMarkdownDocumentParsesBlocksWithEncoding() {
+        val repository = FakeRepository()
+        val entry = doc("readme.md")
+        repository.publish(listOf(entry))
+        repository.textResult = TextLoadResult.Success(
+            "# 标题\n\n正文 **加粗**",
+            TextEncoding.GB18030,
+            truncated = false,
+        )
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(entry)
+
+        val reader = vm.state.value.reader!!
+        assertEquals(DocumentKind.MARKDOWN, reader.kind)
+        assertFalse(reader.loading)
+        val content = reader.content as ReaderContent.Markdown
+        assertEquals(TextEncoding.GB18030.displayName, content.encodingName)
+        assertFalse(content.truncated)
+        assertEquals(2, content.blocks.size)
+        assertTrue(content.blocks[0] is MdBlock.Heading)
+        assertEquals(1, (content.blocks[0] as MdBlock.Heading).level)
+        assertTrue(content.blocks[1] is MdBlock.Paragraph)
+    }
+
+    @Test
+    fun openDocxExtractsPlainTextViaWordReader() {
+        val repository = FakeRepository()
+        val entry = doc("report.docx")
+        repository.publish(listOf(entry))
+        repository.wordResult = TextLoadResult.Success("Word 内容\n第二段", encoding = null, truncated = false)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(entry)
+
+        val reader = vm.state.value.reader!!
+        assertEquals(DocumentKind.WORD, reader.kind)
+        val content = reader.content as ReaderContent.Text
+        assertEquals("Word 内容\n第二段", content.text)
+        assertNull(content.encodingName)
+        assertFalse(content.truncated)
+        assertEquals(1, repository.wordCalls)
+        assertEquals(0, repository.textCalls)
+    }
+
+    @Test
+    fun openLegacyWordFormatsReportLegacyDocWithoutReading() {
+        val repository = FakeRepository()
+        val legacy = listOf(doc("old.doc"), doc("w.wps"), doc("r.rtf"))
+        repository.publish(legacy)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        legacy.forEach { entry ->
+            vm.openDocument(entry)
+            val reader = vm.state.value.reader!!
+            assertEquals(DocumentKind.WORD, reader.kind)
+            assertFalse(reader.loading)
+            assertEquals(
+                ReaderContent.Unsupported(UnsupportedReason.LEGACY_DOC),
+                reader.content,
+            )
+            vm.back()
+        }
+        assertEquals(0, repository.wordCalls)
+        assertEquals(0, repository.textCalls)
+    }
+
+    @Test
+    fun openOtherFormatReportsUnsupportedWithoutReading() {
+        val repository = FakeRepository()
+        val entry = doc("sheet.xlsx")
+        repository.publish(listOf(entry))
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(entry)
+
+        val reader = vm.state.value.reader!!
+        assertEquals(DocumentKind.OTHER, reader.kind)
+        assertEquals(ReaderContent.Unsupported(UnsupportedReason.READ_FAILED), reader.content)
+        assertEquals(0, repository.textCalls)
+        assertEquals(0, repository.wordCalls)
+    }
+
+    @Test
+    fun readFailureAndExceptionSurfaceAsUnsupported() {
+        val repository = FakeRepository()
+        val big = doc("big.txt")
+        val broken = doc("broken.md")
+        repository.publish(listOf(big, broken))
+        repository.textResult = TextLoadResult.Failure(UnsupportedReason.TOO_LARGE)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(big)
+        assertEquals(
+            ReaderContent.Unsupported(UnsupportedReason.TOO_LARGE),
+            vm.state.value.reader?.content,
+        )
+
+        vm.back()
+        repository.textError = IllegalStateException("bad bytes")
+        vm.openDocument(broken)
+        val reader = vm.state.value.reader!!
+        assertFalse(reader.loading)
+        assertEquals(ReaderContent.Unsupported(UnsupportedReason.READ_FAILED), reader.content)
+    }
+
+    @Test
+    fun openingPdfClearsTextReaderAndBackClearsReader() {
+        val repository = FakeRepository()
+        val pdf = doc("a.pdf")
+        val txt = doc("b.txt")
+        repository.publish(listOf(pdf, txt))
+        repository.textResult = TextLoadResult.Success("内容", TextEncoding.UTF_8, truncated = false)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(txt)
+        assertEquals(Route.Reader(txt.path), vm.state.value.route)
+        assertTrue(vm.state.value.reader != null)
+
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertNull(vm.state.value.reader)
+
+        vm.openDocument(pdf)
+        assertEquals(Route.PdfReader(pdf.path), vm.state.value.route)
+        assertNull(vm.state.value.reader)
+    }
+
+    @Test
+    fun settingsSheetOpensAndCloses() {
+        val vm = newViewModel()
+        assertFalse(vm.state.value.settingsOpen)
+
+        vm.openSettings()
+        assertTrue(vm.state.value.settingsOpen)
+        vm.closeSettings()
+        assertFalse(vm.state.value.settingsOpen)
     }
 
     // ---------- 信息面板与提示 ----------
