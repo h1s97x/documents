@@ -40,6 +40,9 @@ class DocumentsViewModelTest {
         var textError: Exception? = null
         var textCalls = 0
         var wordCalls = 0
+        var pdfPages: List<String> = emptyList()
+        var pdfError: Exception? = null
+        var pdfCalls = 0
 
         fun publish(docs: List<DocumentEntry>, truncated: Boolean = false) {
             index = DocumentIndex(docs, truncated, docs.size)
@@ -68,7 +71,11 @@ class DocumentsViewModelTest {
             return wordResult
         }
 
-        override fun readPdfTextPages(path: String): List<String> = emptyList()
+        override fun readPdfTextPages(path: String): List<String> {
+            pdfCalls++
+            pdfError?.let { throw it }
+            return pdfPages
+        }
 
         override fun exists(path: String): Boolean = path in existing
     }
@@ -117,6 +124,7 @@ class DocumentsViewModelTest {
         io = Dispatchers.Unconfined,
         scope = CoroutineScope(Dispatchers.Unconfined),
         now = now,
+        searchDebounceMs = 0L,
     )
 
     // ---------- 初始化、权限与扫描 ----------
@@ -685,6 +693,167 @@ class DocumentsViewModelTest {
         vm.openDocument(pdf)
         assertEquals(Route.PdfReader(pdf.path), vm.state.value.route)
         assertNull(vm.state.value.reader)
+        assertEquals(pdf.path, vm.state.value.pdfSearch?.path)
+
+        vm.back()
+        assertNull(vm.state.value.pdfSearch)
+
+        vm.openDocument(txt)
+        assertNull(vm.state.value.pdfSearch)
+    }
+
+    // ---------- PDF 页面搜索 ----------
+
+    @Test
+    fun openPdfInitializesSearchState() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf")
+        repository.publish(listOf(pdf))
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(pdf)
+
+        val search = vm.state.value.pdfSearch!!
+        assertEquals(pdf.path, search.path)
+        assertEquals("", search.query)
+        assertFalse(search.searching)
+        assertFalse(search.performed)
+        assertTrue(search.hits.isEmpty())
+        assertFalse(search.noTextLayer)
+    }
+
+    @Test
+    fun pdfSearchFindsHitsAndCachesExtractedPages() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf")
+        repository.publish(listOf(pdf))
+        repository.pdfPages = listOf("Hello World", "Nothing here", "hello again", "Another page")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+        vm.openDocument(pdf)
+
+        vm.onPdfQueryChange("hello")
+
+        val first = vm.state.value.pdfSearch!!
+        assertEquals("hello", first.query)
+        assertFalse(first.searching)
+        assertTrue(first.performed)
+        assertFalse(first.noTextLayer)
+        assertEquals(listOf(0, 2), first.hits.map { it.pageIndex })
+        assertTrue(first.hits.first().snippet.contains("Hello"))
+        assertEquals(1, repository.pdfCalls)
+
+        // 再次搜索复用已提取的页面文本，不重复解析
+        vm.onPdfQueryChange("again")
+        val second = vm.state.value.pdfSearch!!
+        assertEquals(listOf(2), second.hits.map { it.pageIndex })
+        assertEquals(1, repository.pdfCalls)
+    }
+
+    @Test
+    fun pdfSearchReportsNoHitsWithoutNoTextLayer() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf")
+        repository.publish(listOf(pdf))
+        repository.pdfPages = listOf("alpha", "beta")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+        vm.openDocument(pdf)
+
+        vm.onPdfQueryChange("zzz")
+
+        val search = vm.state.value.pdfSearch!!
+        assertTrue(search.performed)
+        assertFalse(search.searching)
+        assertTrue(search.hits.isEmpty())
+        assertFalse(search.noTextLayer)
+    }
+
+    @Test
+    fun pdfWithoutTextLayerIsReported() {
+        val repository = FakeRepository()
+        val pdf = doc("scan.pdf")
+        repository.publish(listOf(pdf))
+        repository.pdfPages = listOf("", "   ")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+        vm.openDocument(pdf)
+
+        vm.onPdfQueryChange("合同")
+
+        val search = vm.state.value.pdfSearch!!
+        assertTrue(search.performed)
+        assertTrue(search.hits.isEmpty())
+        assertTrue(search.noTextLayer)
+    }
+
+    @Test
+    fun pdfSearchExceptionIsTreatedAsNoTextLayer() {
+        val repository = FakeRepository()
+        val pdf = doc("broken.pdf")
+        repository.publish(listOf(pdf))
+        repository.pdfError = IllegalStateException("cannot parse")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+        vm.openDocument(pdf)
+
+        vm.onPdfQueryChange("hello")
+
+        val search = vm.state.value.pdfSearch!!
+        assertTrue(search.performed)
+        assertFalse(search.searching)
+        assertTrue(search.hits.isEmpty())
+        assertTrue(search.noTextLayer)
+    }
+
+    @Test
+    fun clearingPdfQueryResetsSearchState() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf")
+        repository.publish(listOf(pdf))
+        repository.pdfPages = listOf("hello world")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+        vm.openDocument(pdf)
+        vm.onPdfQueryChange("hello")
+        assertEquals(1, vm.state.value.pdfSearch!!.hits.size)
+
+        vm.onPdfQueryChange("")
+
+        val search = vm.state.value.pdfSearch!!
+        assertEquals("", search.query)
+        assertFalse(search.searching)
+        assertFalse(search.performed)
+        assertTrue(search.hits.isEmpty())
+        assertFalse(search.noTextLayer)
+    }
+
+    @Test
+    fun openingAnotherPdfExtractsItsOwnPages() {
+        val repository = FakeRepository()
+        val first = doc("one.pdf")
+        val second = doc("two.pdf")
+        repository.publish(listOf(first, second))
+        repository.pdfPages = listOf("first document text")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(first)
+        vm.onPdfQueryChange("first")
+        assertEquals(1, vm.state.value.pdfSearch!!.hits.size)
+        vm.back()
+
+        repository.pdfPages = listOf("second document text")
+        vm.openDocument(second)
+        vm.onPdfQueryChange("first")
+
+        val search = vm.state.value.pdfSearch!!
+        assertEquals(second.path, search.path)
+        assertTrue(search.performed)
+        assertTrue(search.hits.isEmpty())
+        assertFalse(search.noTextLayer)
+        assertEquals(2, repository.pdfCalls)
     }
 
     @Test

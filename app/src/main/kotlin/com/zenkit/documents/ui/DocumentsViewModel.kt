@@ -16,6 +16,8 @@ import com.zenkit.documents.domain.DocumentSorter
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
+import com.zenkit.documents.domain.PdfSearch
+import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentList
@@ -30,6 +32,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,6 +81,19 @@ data class ReaderState(
     val content: ReaderContent? = null,
 )
 
+/** PDF 页内搜索状态：页面文本提取与命中片段均由 ViewModel 异步完成。 */
+data class PdfSearchState(
+    val path: String,
+    val query: String = "",
+    /** 正在防抖等待或提取页面文本 */
+    val searching: Boolean = false,
+    /** 已针对当前 query 完成一次搜索（用于区分「还没搜」和「没找到」） */
+    val performed: Boolean = false,
+    val hits: List<PdfSearchHit> = emptyList(),
+    /** 整个 PDF 没有任何可提取的文字（扫描件或加密文档） */
+    val noTextLayer: Boolean = false,
+)
+
 /** 单页应用的完整界面状态，由 [DocumentsViewModel] 的单个 StateFlow 暴露。 */
 data class DocumentsUiState(
     val hasAccess: Boolean = false,
@@ -99,6 +115,7 @@ data class DocumentsUiState(
     val recentDocs: List<RecentDocument> = emptyList(),
     val route: Route = Route.Home,
     val reader: ReaderState? = null,
+    val pdfSearch: PdfSearchState? = null,
     val settingsOpen: Boolean = false,
     val infoEntry: DocumentEntry? = null,
     val message: String? = null,
@@ -115,6 +132,7 @@ class DocumentsViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     scope: CoroutineScope? = null,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val searchDebounceMs: Long = 300L,
 ) : ViewModel() {
 
     private val workScope: CoroutineScope = scope ?: viewModelScope
@@ -124,7 +142,11 @@ class DocumentsViewModel(
 
     private var scanJob: Job? = null
     private var readerJob: Job? = null
+    private var searchJob: Job? = null
     private var indexValid = false
+
+    /** 最近一次提取的 PDF 页面文本缓存（仅保留一个文档，避免重复解析）。 */
+    private var cachedPdfPages: Pair<String, List<String>>? = null
 
     init {
         val settings = settingsStore.load()
@@ -271,9 +293,18 @@ class DocumentsViewModel(
         recentStore.save(updated)
         if (entry.kind == DocumentKind.PDF) {
             readerJob?.cancel()
-            _state.update { it.copy(recents = updated, route = Route.PdfReader(entry.path), reader = null) }
+            searchJob?.cancel()
+            _state.update {
+                it.copy(
+                    recents = updated,
+                    route = Route.PdfReader(entry.path),
+                    reader = null,
+                    pdfSearch = PdfSearchState(path = entry.path),
+                )
+            }
         } else {
-            _state.update { it.copy(recents = updated, route = Route.Reader(entry.path)) }
+            searchJob?.cancel()
+            _state.update { it.copy(recents = updated, route = Route.Reader(entry.path), pdfSearch = null) }
             loadReader(entry)
         }
         refreshRecentDocs()
@@ -287,7 +318,79 @@ class DocumentsViewModel(
     fun back() {
         if (_state.value.route == Route.Home) return
         readerJob?.cancel()
-        _state.update { it.copy(route = Route.Home, reader = null) }
+        searchJob?.cancel()
+        _state.update { it.copy(route = Route.Home, reader = null, pdfSearch = null) }
+    }
+
+    // ---------- PDF 页面搜索 ----------
+
+    /**
+     * 输入即搜索：防抖后在后台提取页面文本（按文档缓存），再匹配关键词。
+     * 清空关键词时取消进行中的搜索并清除结果。
+     */
+    fun onPdfQueryChange(query: String) {
+        val current = _state.value.pdfSearch ?: return
+        searchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _state.update { s ->
+                val pdf = s.pdfSearch
+                if (pdf == null) s else s.copy(
+                    pdfSearch = pdf.copy(
+                        query = query,
+                        searching = false,
+                        performed = false,
+                        hits = emptyList(),
+                        noTextLayer = false,
+                    ),
+                )
+            }
+            return
+        }
+        val path = current.path
+        _state.update { s ->
+            val pdf = s.pdfSearch
+            if (pdf == null) s else s.copy(
+                pdfSearch = pdf.copy(
+                    query = query,
+                    searching = true,
+                    performed = false,
+                    hits = emptyList(),
+                    noTextLayer = false,
+                ),
+            )
+        }
+        searchJob = workScope.launch {
+            delay(searchDebounceMs)
+            val pages = withContext(io) {
+                val cached = cachedPdfPages
+                if (cached != null && cached.first == path) {
+                    cached.second
+                } else {
+                    val loaded = runCatching { repository.readPdfTextPages(path) }.getOrElse { emptyList() }
+                    cachedPdfPages = path to loaded
+                    loaded
+                }
+            }
+            if (!isActive) return@launch
+            val hits = PdfSearch.search(pages, trimmed)
+            val noTextLayer = pages.all { it.isBlank() }
+            _state.update { s ->
+                val pdf = s.pdfSearch
+                if (pdf != null && pdf.path == path && pdf.query == query) {
+                    s.copy(
+                        pdfSearch = pdf.copy(
+                            searching = false,
+                            performed = true,
+                            hits = hits,
+                            noTextLayer = noTextLayer,
+                        ),
+                    )
+                } else {
+                    s
+                }
+            }
+        }
     }
 
     fun showInfo(entry: DocumentEntry) {
