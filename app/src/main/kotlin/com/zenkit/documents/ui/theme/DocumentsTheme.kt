@@ -1,9 +1,252 @@
 package com.zenkit.documents.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.zenkit.common.designsystem.ZenKitColors
 import com.zenkit.common.designsystem.ZenKitTheme
+import com.zenkit.documents.domain.DocumentKind
+
+/**
+ * 文档应用的调色板：以 ZenKit 共享色为基底，补充 tonal 背景、层次表面、柔和强调色与状态色。
+ * 浅色 / 深色使用同一组语义字段，界面只引用语义名，不直接写色值。
+ */
+data class DocumentsPalette(
+    val isDark: Boolean,
+    /** 页面基础底色 */
+    val background: Color,
+    /** 页面顶部暖色晕染起始色 */
+    val backgroundTop: Color,
+    /** 卡片 / 列表行表面 */
+    val surface: Color,
+    /** 内凹表面：搜索框、未选中胶囊、次级按钮 */
+    val surfaceAlt: Color,
+    /** 抬升表面：顶部圆钮、底部操作条、弹层 */
+    val surfaceHigh: Color,
+    val text: Color,
+    val muted: Color,
+    val accent: Color,
+    /** 品牌渐变终止色 */
+    val accentDeep: Color,
+    val onAccent: Color,
+    val accentSoft: Color,
+    /** 柔和强调渐变终止色 */
+    val accentSoftEnd: Color,
+    val onAccentSoft: Color,
+    val danger: Color,
+    val dangerSoft: Color,
+    val onDangerSoft: Color,
+    val hairline: Color,
+    val scrim: Color,
+    /** 进度 / 占位轨道 */
+    val track: Color,
+    /** 轻提示底色与文字 */
+    val snackbar: Color,
+    val onSnackbar: Color,
+) {
+    val body: Color get() = if (isDark) text.copy(alpha = 0.78f) else text.copy(alpha = 0.72f)
+}
+
+fun lightDocumentsPalette(): DocumentsPalette = DocumentsPalette(
+    isDark = false,
+    background = ZenKitColors.LightBackground,
+    backgroundTop = Color(0xFFFFEFE0),
+    surface = ZenKitColors.LightSurface,
+    surfaceAlt = Color(0xFFF0F1F4),
+    surfaceHigh = Color(0xFFFFFFFF),
+    text = ZenKitColors.LightText,
+    muted = Color(0xFF8A8D93),
+    accent = ZenKitColors.Accent,
+    accentDeep = Color(0xFFF0620A),
+    onAccent = ZenKitColors.OnAccent,
+    accentSoft = Color(0xFFFFF1E3),
+    accentSoftEnd = Color(0xFFFFE3C8),
+    onAccentSoft = Color(0xFFA44E00),
+    danger = Color(0xFFE5484D),
+    dangerSoft = Color(0xFFFDEBE9),
+    onDangerSoft = Color(0xFFB3261E),
+    hairline = Color(0x12000000),
+    scrim = Color(0x66000000),
+    track = Color(0xFFEBEDF0),
+    snackbar = Color(0xFF26282B),
+    onSnackbar = Color(0xFFFFFFFF),
+)
+
+fun darkDocumentsPalette(): DocumentsPalette = DocumentsPalette(
+    isDark = true,
+    background = ZenKitColors.DarkBackground,
+    backgroundTop = Color(0xFF2A2118),
+    surface = ZenKitColors.DarkSurface,
+    surfaceAlt = Color(0xFF343438),
+    surfaceHigh = Color(0xFF313135),
+    text = ZenKitColors.DarkText,
+    muted = ZenKitColors.DarkMuted,
+    accent = ZenKitColors.DarkAccent,
+    accentDeep = Color(0xFFFF7A1F),
+    onAccent = ZenKitColors.OnAccent,
+    accentSoft = Color(0xFF3D2A1B),
+    accentSoftEnd = Color(0xFF2E1F13),
+    onAccentSoft = Color(0xFFFFB26B),
+    danger = Color(0xFFFF6B61),
+    dangerSoft = Color(0xFF3D2523),
+    onDangerSoft = Color(0xFFFFA199),
+    hairline = Color(0x1AFFFFFF),
+    scrim = Color(0x99000000),
+    track = Color(0xFF34363B),
+    snackbar = Color(0xFFE9EAEC),
+    onSnackbar = Color(0xFF17181A),
+)
+
+val LocalDocumentsPalette = staticCompositionLocalOf { lightDocumentsPalette() }
+
+object DocumentsShapes {
+    val Pill = RoundedCornerShape(50)
+    val Panel = RoundedCornerShape(28.dp)
+    val Card = RoundedCornerShape(24.dp)
+    val Row = RoundedCornerShape(20.dp)
+    val Badge = RoundedCornerShape(15.dp)
+    val Inner = RoundedCornerShape(14.dp)
+    val Sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+}
+
+/** 每种文档类型对应的徽标底色与前景色。 */
+data class KindTone(
+    val background: Color,
+    val foreground: Color,
+)
+
+fun kindTone(kind: DocumentKind, palette: DocumentsPalette): KindTone {
+    return if (palette.isDark) {
+        when (kind) {
+            DocumentKind.PDF -> KindTone(Color(0xFF3E2220), Color(0xFFFF8A7A))
+            DocumentKind.WORD -> KindTone(Color(0xFF1E3147), Color(0xFF7BB8FF))
+            DocumentKind.TEXT -> KindTone(Color(0xFF2E3138), Color(0xFFB4BAC6))
+            DocumentKind.MARKDOWN -> KindTone(Color(0xFF2B2547), Color(0xFFB3A2FF))
+            DocumentKind.OTHER -> KindTone(Color(0xFF1C3A2B), Color(0xFF6FD69B))
+        }
+    } else {
+        when (kind) {
+            DocumentKind.PDF -> KindTone(Color(0xFFFDE3E1), Color(0xFFC0392B))
+            DocumentKind.WORD -> KindTone(Color(0xFFDCE9FB), Color(0xFF1F5CA5))
+            DocumentKind.TEXT -> KindTone(Color(0xFFE8EAEE), Color(0xFF4B5563))
+            DocumentKind.MARKDOWN -> KindTone(Color(0xFFE7E1FB), Color(0xFF5B3FBF))
+            DocumentKind.OTHER -> KindTone(Color(0xFFE1F1E6), Color(0xFF1F7A4C))
+        }
+    }
+}
+
+private fun DocumentsPalette.toColorScheme(): ColorScheme {
+    val base = if (isDark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = accentSoft,
+        onPrimaryContainer = onAccentSoft,
+        secondary = accent,
+        onSecondary = onAccent,
+        secondaryContainer = accentSoft,
+        onSecondaryContainer = onAccentSoft,
+        tertiary = accentDeep,
+        onTertiary = onAccent,
+        background = background,
+        onBackground = text,
+        surface = surface,
+        onSurface = text,
+        surfaceVariant = surfaceAlt,
+        onSurfaceVariant = body,
+        surfaceTint = Color.Transparent,
+        surfaceContainerLowest = if (isDark) background else surfaceHigh,
+        surfaceContainerLow = surface,
+        surfaceContainer = surface,
+        surfaceContainerHigh = surfaceHigh,
+        surfaceContainerHighest = surfaceHigh,
+        outline = muted,
+        outlineVariant = hairline,
+        error = danger,
+        onError = if (isDark) Color(0xFF3A0B09) else Color.White,
+        errorContainer = dangerSoft,
+        onErrorContainer = onDangerSoft,
+        scrim = scrim,
+        inverseSurface = snackbar,
+        inverseOnSurface = onSnackbar,
+        inversePrimary = accent,
+    )
+}
+
+private val DocumentsTypography = Typography(
+    headlineLarge = TextStyle(
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp,
+    ),
+    titleLarge = TextStyle(
+        fontSize = 21.sp,
+        lineHeight = 27.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.2).sp,
+    ),
+    titleMedium = TextStyle(
+        fontSize = 17.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.1).sp,
+    ),
+    titleSmall = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 21.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodySmall = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    labelLarge = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    labelMedium = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    labelSmall = TextStyle(
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.2.sp,
+    ),
+)
 
 @Composable
 fun DocumentsTheme(
@@ -11,6 +254,15 @@ fun DocumentsTheme(
     content: @Composable () -> Unit,
 ) {
     ZenKitTheme(darkTheme = darkTheme) {
-        MaterialTheme(content = content)
+        val palette = if (darkTheme) darkDocumentsPalette() else lightDocumentsPalette()
+        MaterialTheme(
+            colorScheme = palette.toColorScheme(),
+            typography = DocumentsTypography,
+        ) {
+            CompositionLocalProvider(
+                LocalDocumentsPalette provides palette,
+                content = content,
+            )
+        }
     }
 }
