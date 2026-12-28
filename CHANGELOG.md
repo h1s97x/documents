@@ -13,4 +13,5 @@
 - 文本编码识别（`EncodingDetector`）：BOM、无 BOM UTF-16 零字节启发、UTF-8 严格校验（容忍被读取上限截断的末尾 1–3 字节）、GB18030 严格校验、ISO-8859-1 兜底；解码时去 BOM、统一换行、按字符上限截断且不拆代理对。
 - 简化版 Markdown 解析器（`MarkdownParser`）：ATX 标题、段落（中文行间不插空格、英文行间补空格、两空格硬换行）、无序/有序列表、围栏代码块、引用（可嵌套块）、分隔线；行内代码、链接（图片降级为链接）、加粗、斜体、删除线、转义；表格与嵌套列表列在 TODO。
 - DOCX 纯文本提取（`DocxTextExtractor`）：读取 zip 中的 `word/document.xml`（8 MB 上限），还原段落换行、制表符、换行符并解码 XML 实体，跳过批注与域代码。
+- PDF 文本提取与页面搜索（`PdfTextExtractor`、`PdfSearch`）：纯 Kotlin 扫描对象与 trailer、展开 `/ObjStm` 对象流、支持 FlateDecode / ASCIIHexDecode、按页树顺序输出文本、ToUnicode CMap（bfchar / bfrange）与 WinAnsi 回退；加密、损坏或无文本层返回空；搜索忽略大小写与全角/连续空白，每页最多一条带上下文省略号的命中片段。
 - 占位自适应启动图标（矢量绘制蓝底白色文档，`mipmap-anydpi-v26`），因 `zenkit-app-icons.zip` 暂未提供 `documents` 资产。
