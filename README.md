@@ -2,7 +2,7 @@
 
 面向国内使用习惯的 Android 原生文档查看应用，全简体中文界面，纯本地运行：不申请网络权限、无账号、无云同步、无广告、无统计，是 ZenKit 中文化工具套件的一员。定位对标 ColorOS 17 的文档查看体验。
 
-> 当前状态：**MVP（0.1.0）**。JVM 单元测试 114 项全部通过，`:app:assembleDebug` 构建成功。本环境没有可用的 adb 设备，且按约定不新开模拟器，因此**界面未做真机 / 模拟器逐屏实测**，仅通过编译、构建与 ViewModel 单测间接验证；完整未验清单见 [TODO.md](TODO.md)。
+> 当前状态：**MVP（0.1.0）**。JVM 单元测试 114 项全部通过，`:app:assembleDebug` 构建成功。已在主模拟器 `CnbPocket_API36`（Android 16 / API 36）上用真实样本做了部分界面实测：权限引导页、深色主题首页（扫描到 9 份文档并正确分类计数、最近打开卡片、排序与视图切换控件、文档行与「⋯」信息入口）、打开 2 页 PDF 样本逐页渲染与页码胶囊、打开 Markdown 文档后写入最近打开、系统返回键回到首页，全程进程存活且无崩溃 / ANR 记录。其余界面（浅色主题、网格、分类筛选与搜索、阅读设置弹层、文本 / Markdown / DOCX 正文、PDF 搜索跳页、信息弹层与分享选择器）尚未逐屏验证，原因是共用模拟器在实测期间被其他并行任务频繁抢占前台；完整未验清单见 [TODO.md](TODO.md)。
 
 ## 功能（MVP）
 
@@ -57,7 +57,8 @@ app/src/test/java/com/zenkit/documents/
 设计要点：
 
 - `domain/` 不依赖 Android；`DocumentsViewModel` 只依赖 `DocumentRepository` / `RecentStore` / `SettingsStore` 抽象，构造时可注入 `io` 调度器、协程作用域、时钟与 PDF 搜索防抖时长，在 JVM 上同步驱动测试。
-- 文本类阅读器读取、Markdown 解析、PDF 页面文本提取与搜索都在 ViewModel 的后台任务里完成，结果只回填给仍然匹配的文档 / 关键词，切回首页或打开其他文档时自动取消；PDF 页面文本按文档缓存一份，避免重复解析。
+- 文本类阅读器读取、Markdown 解析、PDF 页面文本提取与搜索都在 ViewModel 的后台任务里完成，结果只回填给仍然匹配的文档 / 关键词，切回首页或打开其他文档时自动取消；PDF 页面文本按文档缓存一份，避免重复解析。`MainActivity` 为默认 `standard` 启动模式，从桌面或 `am start` 再次启动会新建实例并回到首页，阅读路由只在当前实例内保持。
+- 实测说明：模拟器实测使用 `adb shell am start --activity-single-top` 复用同一实例，避免每次拉起都回到首页；授权用 `appops` 完成。
 - PDF 渲染保留在 UI 层（`PdfSession`），用 `Mutex` 串行调用 `PdfRenderer`，仅保留当前页与相邻页在分页器中按需渲染。
 - 主题：`ZenKitTheme` 只覆盖部分 Material 3 颜色槽位，因此 `DocumentsTheme` 在其外层提供 `DocumentsPalette` + `DocumentsShapes` / `DocumentsTypography`，通过 `CompositionLocal` 下发；所有自定义图标集中在 `DocIcon`，按 24×24 网格用 Canvas 绘制。
 
@@ -88,4 +89,4 @@ app/src/test/java/com/zenkit/documents/
 
 ## 已知限制
 
-详见 [TODO.md](TODO.md)，主要有：界面未做真机 / 模拟器实测；PDF 不支持缩放、文本选择、缩略图与书签，扫描件与加密 PDF 无法搜索或打开；`.doc` / `.wps` / `.rtf` 与表格 / 演示 / 电子书仅能查看信息与用其他应用打开；纯文本不支持手动切换编码；文件名搜索不搜正文（PDF 页内搜索除外）；Markdown 不支持表格、嵌套列表与图片渲染；占位图标待替换为正式资产。
+详见 [TODO.md](TODO.md)，主要有：界面仅完成主模拟器部分实测（权限页、深色首页、PDF 渲染、最近打开与返回导航），其余逐屏验证仍待补；PDF 不支持缩放、文本选择、缩略图与书签，扫描件与加密 PDF 无法搜索或打开；`.doc` / `.wps` / `.rtf` 与表格 / 演示 / 电子书仅能查看信息与用其他应用打开；纯文本不支持手动切换编码；文件名搜索不搜正文（PDF 页内搜索除外）；Markdown 不支持表格、嵌套列表与图片渲染；占位图标待替换为正式资产。
