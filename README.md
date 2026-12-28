@@ -43,8 +43,9 @@ app/src/main/kotlin/com/zenkit/documents/
   ui/theme/   DocumentsTheme（调色板、形状、字体、类型徽章配色、深色 / 浅色）
   MainActivity.kt / DocumentsApplication.kt
 app/src/main/res/
-  drawable/ic_launcher_background.xml、ic_launcher_foreground.xml（占位矢量图标）
-  mipmap-anydpi-v26/ic_launcher.xml、ic_launcher_round.xml（Adaptive Icon）
+  mipmap-xxxhdpi/ic_launcher_background.png、ic_launcher_foreground.png（ZenKit v2 自适应前景 / 背景层，432×432）
+  mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png、ic_launcher_round.png（五档密度传统图标兜底）
+  mipmap-anydpi-v26/ic_launcher.xml、ic_launcher_round.xml（Adaptive Icon，引用 @mipmap 前景 / 背景层）
   values/strings.xml（仅 app_name）、values/themes.xml、xml/file_paths.xml（FileProvider 路径）
 app/src/test/java/com/zenkit/documents/
   domain/     13 个测试类（分类、路径、扫描、排序、搜索、格式化、信息项、最近记录、编码识别、
@@ -76,7 +77,7 @@ app/src/test/java/com/zenkit/documents/
 
 - 联网环境下可去掉 `-PzenkitCommonPath`（`settings.gradle.kts` 未传入时从仓库解析 `com.zenkit:common`），或去掉 `--offline`。
 - C 盘紧张时可指定 `GRADLE_USER_HOME=F:/gradle` 复用已有依赖缓存。
-- 图标为矢量占位（`zenkit-app-icons.zip` 中暂无 `documents` 资产），正式 PNG 图层接入后再替换。
+- 应用图标已接入 ZenKit v2 图标包 `documents`（墨海蓝 #2B57A8，折角叠页 + 标题 / 正文行）：`mipmap-xxxhdpi/` 存放 432×432 自适应前景 / 背景 PNG，`mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/` 提供 48–192px 传统 `ic_launcher.png` / `ic_launcher_round.png` 兜底，`mipmap-anydpi-v26/` 的 `ic_launcher.xml` 与 `ic_launcher_round.xml` 引用 `@mipmap/ic_launcher_background` 与 `@mipmap/ic_launcher_foreground`；`AndroidManifest.xml` 使用 `android:icon="@mipmap/ic_launcher"` 与 `android:roundIcon="@mipmap/ic_launcher_round"`。图标包未提供 monochrome 单色层，未接入 API 33+ 主题图标。
 
 ## 权限说明
 
@@ -89,4 +90,4 @@ app/src/test/java/com/zenkit/documents/
 
 ## 已知限制
 
-详见 [TODO.md](TODO.md)，主要有：界面仅完成主模拟器部分实测（权限页、深色首页、PDF 渲染、最近打开与返回导航），其余逐屏验证仍待补；PDF 不支持缩放、文本选择、缩略图与书签，扫描件与加密 PDF 无法搜索或打开；`.doc` / `.wps` / `.rtf` 与表格 / 演示 / 电子书仅能查看信息与用其他应用打开；纯文本不支持手动切换编码；文件名搜索不搜正文（PDF 页内搜索除外）；Markdown 不支持表格、嵌套列表与图片渲染；占位图标待替换为正式资产。
+详见 [TODO.md](TODO.md)，主要有：界面仅完成主模拟器部分实测（权限页、深色首页、PDF 渲染、最近打开与返回导航），其余逐屏验证仍待补；PDF 不支持缩放、文本选择、缩略图与书签，扫描件与加密 PDF 无法搜索或打开；`.doc` / `.wps` / `.rtf` 与表格 / 演示 / 电子书仅能查看信息与用其他应用打开；纯文本不支持手动切换编码；文件名搜索不搜正文（PDF 页内搜索除外）；Markdown 不支持表格、嵌套列表与图片渲染。

@@ -24,7 +24,7 @@
 
 ## 图标
 
-- [ ] 正式图标资产：`zenkit-app-icons.zip` 暂无 `documents` 一套；当前为 `drawable/ic_launcher_{background,foreground}.xml` 矢量占位（蓝底白色文档），待官方资产就绪后按 Adaptive Icon PNG 图层方式替换，并单独提交。
+- [x] 正式图标资产：已接入 `zenkit-app-icons-v2` 的 `documents` 图标（墨海蓝 #2B57A8，折角叠页 + 标题 / 正文行），采用 432×432 自适应前景 / 背景 PNG + 五档密度传统图标兜底 + `mipmap-anydpi-v26` 自适应配置，替换原矢量图标。图标包未提供 monochrome 单色层，未接入 API 33+ 主题图标。
 
 ## PDF
 

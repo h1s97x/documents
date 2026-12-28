@@ -4,6 +4,12 @@
 
 格式参考 Keep a Changelog。
 
+## [Unreleased]
+
+### Changed
+
+- 启动图标接入 `zenkit-app-icons-v2` 的 `documents` 正式资产（墨海蓝 #2B57A8，折角叠页 + 标题 / 正文行）：432×432 自适应前景 / 背景 PNG、五档密度 `ic_launcher.png` / `ic_launcher_round.png` 兜底与 `mipmap-anydpi-v26` 配置，移除原矢量图标；图标包未提供 monochrome 层，未接入 API 33+ 主题图标。
+
 ## [0.1.0] - 2026-12-28
 
 ### Added
