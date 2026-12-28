@@ -48,6 +48,12 @@ object DocumentShare {
     private fun launchChooser(context: Context, target: Intent, title: String): ShareResult {
         val chooser = Intent.createChooser(target, title).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // 系统选择器不会自动继承目标 Intent 的授权：把只读授权与 ClipData 同步到选择器上，
+            // 否则部分 Android 版本上接收应用打开 content:// 时会报 SecurityException
+            if (target.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0) {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = target.clipData
+            }
         }
         return try {
             context.startActivity(chooser)
