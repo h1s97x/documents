@@ -1,0 +1,62 @@
+package com.zenkit.documents.data
+
+import android.content.Context
+import com.zenkit.documents.domain.CategoryFilter
+import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.ReaderSettings
+import com.zenkit.documents.domain.RecentCodec
+import com.zenkit.documents.domain.RecentEntry
+import com.zenkit.documents.domain.RecentStore
+import com.zenkit.documents.domain.SettingsStore
+import com.zenkit.documents.domain.SortOrder
+import com.zenkit.documents.domain.ThemeMode
+import com.zenkit.documents.domain.ViewMode
+
+class SharedPrefsRecentStore(context: Context) : RecentStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): List<RecentEntry> = RecentCodec.decode(prefs.getString(KEY_RECENT, "").orEmpty())
+
+    override fun save(entries: List<RecentEntry>) {
+        prefs.edit().putString(KEY_RECENT, RecentCodec.encode(entries)).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "documents_recent"
+        const val KEY_RECENT = "recent_v1"
+    }
+}
+
+class SharedPrefsSettingsStore(context: Context) : SettingsStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): ReaderSettings = ReaderSettings(
+        fontSizeSp = FontSizeSpec.clamp(prefs.getInt(KEY_FONT_SIZE, FontSizeSpec.DEFAULT)),
+        themeMode = enumOrDefault(prefs.getString(KEY_THEME, null), ThemeMode.SYSTEM),
+        viewMode = enumOrDefault(prefs.getString(KEY_VIEW, null), ViewMode.LIST),
+        sortOrder = enumOrDefault(prefs.getString(KEY_SORT, null), SortOrder.MODIFIED_DESC),
+        filter = enumOrDefault(prefs.getString(KEY_FILTER, null), CategoryFilter.ALL),
+    )
+
+    override fun save(settings: ReaderSettings) {
+        prefs.edit()
+            .putInt(KEY_FONT_SIZE, FontSizeSpec.clamp(settings.fontSizeSp))
+            .putString(KEY_THEME, settings.themeMode.name)
+            .putString(KEY_VIEW, settings.viewMode.name)
+            .putString(KEY_SORT, settings.sortOrder.name)
+            .putString(KEY_FILTER, settings.filter.name)
+            .apply()
+    }
+
+    private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
+        name?.let { raw -> runCatching { enumValueOf<T>(raw) }.getOrNull() } ?: default
+
+    private companion object {
+        const val PREFS_NAME = "documents_settings"
+        const val KEY_FONT_SIZE = "font_size_sp"
+        const val KEY_THEME = "theme_mode"
+        const val KEY_VIEW = "view_mode"
+        const val KEY_SORT = "sort_order"
+        const val KEY_FILTER = "filter"
+    }
+}
