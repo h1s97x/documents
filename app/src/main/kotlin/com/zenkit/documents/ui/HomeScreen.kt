@@ -233,6 +233,7 @@ fun HomeScreen(
                                     root = state.storageRoot,
                                     now = now,
                                     onClick = { viewModel.openDocument(entry) },
+                                    onInfo = { viewModel.showInfo(entry) },
                                     modifier = itemModifier,
                                 )
                             } else {
@@ -240,6 +241,7 @@ fun HomeScreen(
                                     entry = entry,
                                     now = now,
                                     onClick = { viewModel.openDocument(entry) },
+                                    onInfo = { viewModel.showInfo(entry) },
                                     modifier = itemModifier,
                                 )
                             }

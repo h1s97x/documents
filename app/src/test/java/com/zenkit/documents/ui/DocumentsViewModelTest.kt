@@ -882,6 +882,34 @@ class DocumentsViewModelTest {
     }
 
     @Test
+    fun showInfoForPathPrefersIndexedEntry() {
+        val repository = FakeRepository()
+        val entry = doc("manual.pdf", size = 2048, modifiedAt = 8_000)
+        repository.publish(listOf(entry))
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.showInfoForPath(entry.path)
+
+        assertEquals(entry, vm.state.value.infoEntry)
+    }
+
+    @Test
+    fun showInfoForPathFallsBackToPathPlaceholder() {
+        val vm = newViewModel()
+
+        vm.showInfoForPath("/storage/emulated/0/elsewhere/report.pdf")
+
+        val info = vm.state.value.infoEntry
+        assertEquals("/storage/emulated/0/elsewhere/report.pdf", info?.path)
+        assertEquals("report.pdf", info?.name)
+        assertEquals(0L, info?.size)
+        assertEquals(0L, info?.modifiedAt)
+        vm.dismissInfo()
+        assertNull(vm.state.value.infoEntry)
+    }
+
+    @Test
     fun backOnHomeIsNoOp() {
         val vm = newViewModel()
         vm.back()

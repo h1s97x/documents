@@ -98,6 +98,14 @@ fun DocumentsApp(
                 onDismiss = viewModel::closeSettings,
             )
         }
+        val infoEntry = state.infoEntry
+        if (infoEntry != null) {
+            DocumentInfoSheet(
+                entry = infoEntry,
+                storageRoot = state.storageRoot,
+                onDismiss = viewModel::dismissInfo,
+            )
+        }
     }
 }
 

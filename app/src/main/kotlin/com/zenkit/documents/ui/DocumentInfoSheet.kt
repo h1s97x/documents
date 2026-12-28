@@ -1,0 +1,222 @@
+package com.zenkit.documents.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.zenkit.documents.data.DocumentShare
+import com.zenkit.documents.data.ShareResult
+import com.zenkit.documents.domain.DocumentEntry
+import com.zenkit.documents.domain.DocumentInfo
+import com.zenkit.documents.ui.components.AccentPillButton
+import com.zenkit.documents.ui.components.DocumentBadge
+import com.zenkit.documents.ui.components.SecondaryPillButton
+import com.zenkit.documents.ui.components.ThinDivider
+import com.zenkit.documents.ui.components.label
+import com.zenkit.documents.ui.components.pressClickable
+import com.zenkit.documents.ui.theme.DocumentsShapes
+import com.zenkit.documents.ui.theme.LocalDocumentsPalette
+
+/**
+ * 文件信息底部弹层：展示文件名、类型、大小、修改时间、位置与完整路径，
+ * 并提供「分享」「其他应用打开」「复制文件路径」。分享经 FileProvider 临时授权给目标应用。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DocumentInfoSheet(
+    entry: DocumentEntry,
+    storageRoot: String,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var hint by remember(entry.path) { mutableStateOf<String?>(null) }
+
+    val items = remember(entry, storageRoot) {
+        DocumentInfo.items(
+            entry = entry,
+            root = storageRoot,
+            typeLabel = entry.kind.label(),
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surface,
+        contentColor = palette.text,
+        scrimColor = palette.scrim,
+        shape = DocumentsShapes.Sheet,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(DocumentsShapes.Pill)
+                    .background(palette.muted.copy(alpha = 0.35f)),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DocumentBadge(kind = entry.kind, size = 46.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "文件信息",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.text,
+                    )
+                    Text(
+                        text = entry.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = DocumentsShapes.Panel,
+                color = palette.surfaceAlt,
+                border = BorderStroke(1.dp, palette.hairline),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    items.forEachIndexed { index, item ->
+                        if (index > 0) ThinDivider()
+                        Column(modifier = Modifier.padding(vertical = 9.dp)) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.muted,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = item.value,
+                                style = if (item.label == "完整路径") {
+                                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                } else {
+                                    MaterialTheme.typography.bodyMedium
+                                },
+                                color = palette.text,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (hint != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = hint.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.danger,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                AccentPillButton(
+                    text = "分享",
+                    onClick = {
+                        when (DocumentShare.share(context, entry)) {
+                            ShareResult.LAUNCHED -> onDismiss()
+                            ShareResult.MISSING -> hint = "文件已不存在，可能已被移动或删除"
+                            ShareResult.NO_APP -> hint = "没有可用于分享的应用"
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                SecondaryPillButton(
+                    text = "其他应用打开",
+                    onClick = {
+                        when (DocumentShare.openWith(context, entry)) {
+                            ShareResult.LAUNCHED -> onDismiss()
+                            ShareResult.MISSING -> hint = "文件已不存在，可能已被移动或删除"
+                            ShareResult.NO_APP -> hint = "没有可以打开这种文件的应用"
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(DocumentsShapes.Pill)
+                    .pressClickable(role = Role.Button, pressedScale = 0.97f) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val copied = clipboard?.let { manager ->
+                            runCatching {
+                                manager.setPrimaryClip(ClipData.newPlainText("文档路径", entry.path))
+                            }.isSuccess
+                        } ?: false
+                        hint = if (!copied) {
+                            "复制失败，请重试"
+                        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            // Android 13 起系统会自行弹出「已复制」提示，避免重复
+                            "已复制文件路径"
+                        } else {
+                            null
+                        }
+                    }
+                    .padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "复制文件路径",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.onAccentSoft,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}

@@ -83,7 +83,11 @@ fun ReaderScreen(
             containerColor = Color.Transparent,
             contentColor = palette.text,
             topBar = {
-                ReaderTopBar(reader = reader, onBack = viewModel::back)
+                ReaderTopBar(
+                    reader = reader,
+                    onBack = viewModel::back,
+                    onInfo = { reader?.let { viewModel.showInfoForPath(it.path) } },
+                )
             },
             bottomBar = {
                 if (readable) {
@@ -139,7 +143,11 @@ fun ReaderScreen(
 }
 
 @Composable
-private fun ReaderTopBar(reader: ReaderState?, onBack: () -> Unit) {
+private fun ReaderTopBar(
+    reader: ReaderState?,
+    onBack: () -> Unit,
+    onInfo: () -> Unit,
+) {
     val palette = LocalDocumentsPalette.current
     Row(
         modifier = Modifier
@@ -172,6 +180,12 @@ private fun ReaderTopBar(reader: ReaderState?, onBack: () -> Unit) {
                     maxLines = 1,
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            HeaderIconButton(
+                icon = DocIconKind.Info,
+                contentDescription = "文件信息",
+                onClick = onInfo,
+            )
         }
     }
 }

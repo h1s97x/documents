@@ -397,6 +397,13 @@ class DocumentsViewModel(
         _state.update { it.copy(infoEntry = entry) }
     }
 
+    /** 阅读器顶栏的文件信息入口：优先取扫描索引里的完整条目，索引外则按路径兜底。 */
+    fun showInfoForPath(path: String) {
+        val entry = _state.value.documents.firstOrNull { it.path == path }
+            ?: DocumentEntry(path, DocumentPath.nameOf(path), 0L, 0L)
+        _state.update { it.copy(infoEntry = entry) }
+    }
+
     fun dismissInfo() {
         _state.update { it.copy(infoEntry = null) }
     }

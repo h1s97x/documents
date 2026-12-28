@@ -294,6 +294,7 @@ fun DocumentRow(
     root: String,
     now: Long,
     onClick: () -> Unit,
+    onInfo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -335,21 +336,13 @@ fun DocumentRow(
             )
         }
         Spacer(Modifier.width(6.dp))
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(palette.surfaceAlt),
-            contentAlignment = Alignment.Center,
-        ) {
-            DocIcon(
-                kind = DocIconKind.ChevronRight,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = palette.muted,
-                strokeWidth = 2.2.dp,
-            )
-        }
+        HeaderIconButton(
+            icon = DocIconKind.More,
+            contentDescription = "文件信息：${entry.name}",
+            onClick = onInfo,
+            tint = palette.muted,
+            background = palette.surfaceAlt,
+        )
     }
 }
 
@@ -358,6 +351,7 @@ fun DocumentCard(
     entry: DocumentEntry,
     now: Long,
     onClick: () -> Unit,
+    onInfo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -370,8 +364,21 @@ fun DocumentCard(
             .pressClickable(role = Role.Button, pressedScale = 0.96f, haptic = true, onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 13.dp),
     ) {
-        DocumentBadge(kind = entry.kind, size = 42.dp)
-        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DocumentBadge(kind = entry.kind, size = 42.dp)
+            Spacer(Modifier.weight(1f))
+            HeaderIconButton(
+                icon = DocIconKind.More,
+                contentDescription = "文件信息：${entry.name}",
+                onClick = onInfo,
+                tint = palette.muted,
+                background = Color.Transparent,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
             text = entry.name,
             style = MaterialTheme.typography.titleSmall,

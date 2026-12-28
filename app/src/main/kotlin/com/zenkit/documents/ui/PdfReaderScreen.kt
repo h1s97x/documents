@@ -103,6 +103,7 @@ fun PdfReaderScreen(
                 title = title,
                 searchOpen = searchOpen,
                 onBack = viewModel::back,
+                onInfo = { viewModel.showInfoForPath(path) },
                 onToggleSearch = {
                     searchOpen = !searchOpen
                     if (!searchOpen) viewModel.onPdfQueryChange("")
@@ -176,6 +177,7 @@ private fun PdfTopBar(
     title: String,
     searchOpen: Boolean,
     onBack: () -> Unit,
+    onInfo: () -> Unit,
     onToggleSearch: () -> Unit,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -207,6 +209,12 @@ private fun PdfTopBar(
                 maxLines = 1,
             )
         }
+        Spacer(Modifier.width(8.dp))
+        HeaderIconButton(
+            icon = DocIconKind.Info,
+            contentDescription = "文件信息",
+            onClick = onInfo,
+        )
         Spacer(Modifier.width(8.dp))
         HeaderIconButton(
             icon = DocIconKind.Search,
