@@ -82,6 +82,15 @@ fun DocumentsApp(
                             viewModel = viewModel,
                         )
 
+                        Route.Search -> SearchScreen(state = state, viewModel = viewModel)
+                        Route.About -> AboutScreen(viewModel = viewModel)
+                        is Route.Source -> SourceScreen(
+                            state = state,
+                            sourceKey = route.sourceKey,
+                            viewModel = viewModel,
+                        )
+                        Route.RecycleBin -> RecycleBinScreen(state = state, viewModel = viewModel)
+                        Route.Editor -> TextEditorScreen(state = state, viewModel = viewModel)
                         is Route.Reader -> ReaderScreen(state = state, viewModel = viewModel)
                         is Route.PdfReader -> PdfReaderScreen(state = state, viewModel = viewModel)
                     }
@@ -104,6 +113,11 @@ fun DocumentsApp(
                 entry = infoEntry,
                 storageRoot = state.storageRoot,
                 onDismiss = viewModel::dismissInfo,
+                onEdit = { entry ->
+                    viewModel.dismissInfo()
+                    viewModel.openEditorFor(entry)
+                },
+                onDelete = viewModel::deleteDocument,
             )
         }
     }
@@ -111,6 +125,7 @@ fun DocumentsApp(
 
 private fun sectionOf(route: Route): Int = when (route) {
     Route.Home -> 0
-    is Route.Reader -> 1
-    is Route.PdfReader -> 2
+    Route.Search, Route.About, is Route.Source, Route.RecycleBin, Route.Editor -> 1
+    is Route.Reader -> 2
+    is Route.PdfReader -> 3
 }

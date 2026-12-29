@@ -40,6 +40,7 @@ import com.zenkit.documents.data.DocumentShare
 import com.zenkit.documents.data.ShareResult
 import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.DocumentInfo
+import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocumentBadge
 import com.zenkit.documents.ui.components.SecondaryPillButton
@@ -59,6 +60,8 @@ fun DocumentInfoSheet(
     entry: DocumentEntry,
     storageRoot: String,
     onDismiss: () -> Unit,
+    onEdit: ((DocumentEntry) -> Unit)? = null,
+    onDelete: ((DocumentEntry) -> Unit)? = null,
 ) {
     val palette = LocalDocumentsPalette.current
     val context = LocalContext.current
@@ -216,6 +219,32 @@ fun DocumentInfoSheet(
                     color = palette.accentText,
                     maxLines = 1,
                 )
+            }
+            if (entry.kind == DocumentKind.TEXT && onEdit != null) {
+                Spacer(Modifier.height(10.dp))
+                SecondaryPillButton(
+                    text = "编辑文本",
+                    onClick = { onEdit(entry) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (onDelete != null) {
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(DocumentsShapes.Pill)
+                        .pressClickable(role = Role.Button, pressedScale = 0.97f) { onDelete(entry) }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "移入回收站",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.danger,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

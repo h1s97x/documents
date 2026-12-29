@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -41,6 +42,17 @@ enum class DocIconKind {
     Markdown,
     Other,
     Document,
+    Plus,
+    Folder,
+    Trash,
+    Image,
+    Convert,
+    Edit,
+    ChevronDown,
+    Restore,
+    Download,
+    Chat,
+    Bluetooth,
 }
 
 /** 线性图标：统一在 24x24 坐标系里用 Canvas 绘制，不依赖额外图标库。 */
@@ -309,6 +321,215 @@ fun DocIcon(
             DocIconKind.Document -> {
                 pageOutline()
             }
+
+            DocIconKind.Plus -> {
+                line(12f, 5f, 12f, 19f)
+                line(5f, 12f, 19f, 12f)
+            }
+
+            DocIconKind.Folder -> {
+                val folder = path {
+                    moveTo(3.5f * scale, 7f * scale)
+                    lineTo(9f * scale, 7f * scale)
+                    lineTo(11f * scale, 9.5f * scale)
+                    lineTo(20.5f * scale, 9.5f * scale)
+                    lineTo(20.5f * scale, 18.5f * scale)
+                    lineTo(3.5f * scale, 18.5f * scale)
+                    close()
+                }
+                drawPath(folder, tint, style = lineStyle)
+            }
+
+            DocIconKind.Trash -> {
+                line(4.5f, 7f, 19.5f, 7f)
+                val can = path {
+                    moveTo(6.5f * scale, 7f * scale)
+                    lineTo(7.4f * scale, 20f * scale)
+                    lineTo(16.6f * scale, 20f * scale)
+                    lineTo(17.5f * scale, 7f * scale)
+                }
+                drawPath(can, tint, style = lineStyle)
+                line(9.5f, 7f, 10f, 4.2f)
+                line(14.5f, 7f, 14f, 4.2f)
+                line(10f, 4.2f, 14f, 4.2f)
+                line(10.2f, 11f, 10.2f, 16.5f)
+                line(13.8f, 11f, 13.8f, 16.5f)
+            }
+
+            DocIconKind.Image -> {
+                roundRect(3.5f, 4.5f, 17f, 15f, r = 3f)
+                drawCircle(tint, 1.6f * scale, pt(8.6f, 9.4f), style = lineStyle)
+                val hill = path {
+                    moveTo(5.5f * scale, 17f * scale)
+                    lineTo(10.5f * scale, 12f * scale)
+                    lineTo(14f * scale, 15.2f * scale)
+                    lineTo(16.6f * scale, 12.8f * scale)
+                    lineTo(19f * scale, 15.2f * scale)
+                }
+                drawPath(hill, tint, style = lineStyle)
+            }
+
+            DocIconKind.Convert -> {
+                pageOutline()
+                line(9f, 12f, 15f, 12f)
+                val head = path {
+                    moveTo(13f * scale, 10f * scale)
+                    lineTo(15f * scale, 12f * scale)
+                    lineTo(13f * scale, 14f * scale)
+                }
+                drawPath(head, tint, style = lineStyle)
+                line(15f, 16.8f, 9f, 16.8f)
+                val tail = path {
+                    moveTo(11f * scale, 14.8f * scale)
+                    lineTo(9f * scale, 16.8f * scale)
+                    lineTo(11f * scale, 18.8f * scale)
+                }
+                drawPath(tail, tint, style = lineStyle)
+            }
+
+            DocIconKind.Edit -> {
+                val pencil = path {
+                    moveTo(5f * scale, 19f * scale)
+                    lineTo(6f * scale, 14.6f * scale)
+                    lineTo(15.8f * scale, 4.8f * scale)
+                    lineTo(19.2f * scale, 8.2f * scale)
+                    lineTo(9.4f * scale, 18f * scale)
+                    close()
+                }
+                drawPath(pencil, tint, style = lineStyle)
+                line(13.6f, 7f, 17f, 10.4f)
+            }
+
+            DocIconKind.ChevronDown -> {
+                val p = path {
+                    moveTo(6f * scale, 9.5f * scale)
+                    lineTo(12f * scale, 15.5f * scale)
+                    lineTo(18f * scale, 9.5f * scale)
+                }
+                drawPath(p, tint, style = lineStyle)
+            }
+
+            DocIconKind.Restore -> {
+                drawArc(
+                    color = tint,
+                    startAngle = -40f,
+                    sweepAngle = 280f,
+                    useCenter = false,
+                    topLeft = pt(5f, 5f),
+                    size = Size(14f * scale, 14f * scale),
+                    style = lineStyle,
+                )
+                val head = path {
+                    moveTo(8.2f * scale, 4.4f * scale)
+                    lineTo(12.2f * scale, 5.8f * scale)
+                    lineTo(9.2f * scale, 8.8f * scale)
+                }
+                drawPath(head, tint, style = lineStyle)
+            }
+
+            DocIconKind.Download -> {
+                line(12f, 4f, 12f, 14.5f)
+                val arrow = path {
+                    moveTo(8f * scale, 10.8f * scale)
+                    lineTo(12f * scale, 14.8f * scale)
+                    lineTo(16f * scale, 10.8f * scale)
+                }
+                drawPath(arrow, tint, style = lineStyle)
+                val tray = path {
+                    moveTo(4.5f * scale, 15.5f * scale)
+                    lineTo(4.5f * scale, 19.5f * scale)
+                    lineTo(19.5f * scale, 19.5f * scale)
+                    lineTo(19.5f * scale, 15.5f * scale)
+                }
+                drawPath(tray, tint, style = lineStyle)
+            }
+
+            DocIconKind.Chat -> {
+                val bubble = path {
+                    moveTo(5f * scale, 5.5f * scale)
+                    lineTo(19f * scale, 5.5f * scale)
+                    lineTo(19f * scale, 16f * scale)
+                    lineTo(11f * scale, 16f * scale)
+                    lineTo(7f * scale, 19.5f * scale)
+                    lineTo(7f * scale, 16f * scale)
+                    lineTo(5f * scale, 16f * scale)
+                    close()
+                }
+                drawPath(bubble, tint, style = lineStyle)
+                drawCircle(tint, 1f * scale, pt(9f, 10.8f))
+                drawCircle(tint, 1f * scale, pt(12f, 10.8f))
+                drawCircle(tint, 1f * scale, pt(15f, 10.8f))
+            }
+
+            DocIconKind.Bluetooth -> {
+                val rune = path {
+                    moveTo(7.5f * scale, 7f * scale)
+                    lineTo(16.5f * scale, 16.5f * scale)
+                    lineTo(12f * scale, 20.5f * scale)
+                    lineTo(12f * scale, 3.5f * scale)
+                    lineTo(16.5f * scale, 7.5f * scale)
+                    lineTo(7.5f * scale, 17f * scale)
+                }
+                drawPath(rune, tint, style = lineStyle)
+            }
         }
+    }
+}
+
+/** 应用图标（蓝色叠层文档）：与启动图标同一套造型，用于关于页与空态。 */
+@Composable
+fun DocumentsLogo(
+    modifier: Modifier = Modifier,
+    size: Dp = 72.dp,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.minDimension / 108f
+        fun pt(x: Float, y: Float) = Offset(x * s, y * s)
+        fun size(w: Float, h: Float) = Size(w * s, h * s)
+        // 蓝色渐变圆角底
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF4C8DFF), Color(0xFF1D4FC4)),
+                start = Offset.Zero,
+                end = Offset(this.size.width, this.size.height),
+            ),
+            topLeft = Offset.Zero,
+            size = this.size,
+            cornerRadius = CornerRadius(26f * s, 26f * s),
+        )
+        // 后层页面（向左倾斜的浅色页）
+        val back = Path().apply {
+            moveTo(24f * s, 31f * s)
+            lineTo(50f * s, 23f * s)
+            lineTo(72f * s, 40f * s)
+            lineTo(70f * s, 79f * s)
+            lineTo(44f * s, 87f * s)
+            lineTo(22f * s, 71f * s)
+            close()
+        }
+        drawPath(back, Color.White.copy(alpha = 0.58f))
+        // 前层页面（白色）
+        val front = Path().apply {
+            moveTo(38f * s, 31f * s)
+            lineTo(66f * s, 31f * s)
+            lineTo(84f * s, 49f * s)
+            lineTo(84f * s, 81f * s)
+            lineTo(38f * s, 81f * s)
+            close()
+        }
+        drawPath(front, Color.White)
+        // 折角
+        val fold = Path().apply {
+            moveTo(66f * s, 31f * s)
+            lineTo(84f * s, 49f * s)
+            lineTo(66f * s, 49f * s)
+            close()
+        }
+        drawPath(fold, Color(0xFFC9DCFF))
+        // 文字线
+        val lineColor = Color(0xFF2B6BE6)
+        drawRoundRect(lineColor, pt(46f, 56f), size(28f, 4.5f), CornerRadius(2.2f * s, 2.2f * s))
+        drawRoundRect(lineColor, pt(46f, 65f), size(28f, 4.5f), CornerRadius(2.2f * s, 2.2f * s))
+        drawRoundRect(lineColor, pt(46f, 74f), size(17f, 4.5f), CornerRadius(2.2f * s, 2.2f * s))
     }
 }
