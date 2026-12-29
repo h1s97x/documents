@@ -48,45 +48,54 @@ class LocalDocumentFiles(
         if (!DocumentClassifier.isDocument(rawName)) {
             return FileOpResult.Failure("不支持的文档类型：$rawName")
         }
+        var target: File? = null
         return try {
             val dir = appDir()
             val name = DocumentNaming.uniqueName(
                 DocumentNaming.sanitizeFileName(rawName),
                 dir.list()?.toList().orEmpty(),
             )
-            val target = File(dir, name)
+            val file = File(dir, name)
+            target = file
             val input = appContext.contentResolver.openInputStream(parsed)
                 ?: return FileOpResult.Failure("无法打开所选文件")
             input.use { source ->
-                target.outputStream().use { sink ->
+                file.outputStream().use { sink ->
                     copyLimited(source, sink, MAX_IMPORT_BYTES)
                 }
             }
-            if (!target.isFile || target.length() == 0L) {
-                target.delete()
+            if (!file.isFile || file.length() == 0L) {
+                file.delete()
                 FileOpResult.Failure("导入失败：文件为空或无法写入")
             } else {
-                FileOpResult.Success(DocumentPath.normalize(target.absolutePath), name)
+                FileOpResult.Success(DocumentPath.normalize(file.absolutePath), name)
             }
+        } catch (_: FileTooLargeException) {
+            target?.delete()
+            FileOpResult.Failure("文件过大（上限 ${MAX_IMPORT_BYTES / (1024 * 1024)} MB），无法导入")
         } catch (_: Exception) {
+            target?.delete()
             FileOpResult.Failure("导入失败，请重试")
         }
     }
 
     override fun writeTextFile(path: String?, name: String, content: String): FileOpResult {
+        var created: File? = null
         return try {
             val dir = appDir()
-            val target = if (!path.isNullOrBlank() && File(path).isFile) {
-                File(path)
+            val overwrite = !path.isNullOrBlank() && File(path).isFile
+            val target = if (overwrite) {
+                File(path!!)
             } else {
                 val desired = DocumentNaming.ensureTextFileName(name)
                 val unique = DocumentNaming.uniqueName(desired, dir.list()?.toList().orEmpty())
-                File(dir, unique)
+                File(dir, unique).also { created = it }
             }
             target.parentFile?.mkdirs()
             target.outputStream().use { it.write(content.toByteArray(Charsets.UTF_8)) }
             FileOpResult.Success(DocumentPath.normalize(target.absolutePath), target.name)
         } catch (_: Exception) {
+            created?.delete()
             FileOpResult.Failure("保存失败，请检查存储空间后重试")
         }
     }
@@ -94,7 +103,8 @@ class LocalDocumentFiles(
     override fun readPlainText(path: String): String? {
         return try {
             val file = File(path)
-            if (!file.isFile) null else file.readText(Charsets.UTF_8)
+            // 编辑器是整文载入文本框，超大文件直接拒绝，避免内存占用过高
+            if (!file.isFile || file.length() > MAX_EDIT_BYTES) null else file.readText(Charsets.UTF_8)
         } catch (_: Exception) {
             null
         }
@@ -107,6 +117,7 @@ class LocalDocumentFiles(
         if (extension !in TEXT_PDF_EXTENSIONS) {
             return FileOpResult.Failure("仅支持文本或 Markdown 文件（txt / md 等）")
         }
+        var target: File? = null
         return try {
             val bytes = appContext.contentResolver.openInputStream(parsed)?.use { input ->
                 val out = java.io.ByteArrayOutputStream()
@@ -123,35 +134,87 @@ class LocalDocumentFiles(
                 DocumentNaming.pdfFileNameFor(sourceName),
                 dir.list()?.toList().orEmpty(),
             )
-            val target = File(dir, name)
-            writeTextPdf(target, pages)
-            FileOpResult.Success(DocumentPath.normalize(target.absolutePath), name)
+            val file = File(dir, name)
+            target = file
+            writeTextPdf(file, pages)
+            FileOpResult.Success(DocumentPath.normalize(file.absolutePath), name)
+        } catch (_: FileTooLargeException) {
+            target?.delete()
+            FileOpResult.Failure("文件过大（上限 ${MAX_TEXT_TO_PDF_BYTES / (1024 * 1024)} MB），无法生成 PDF")
         } catch (_: Exception) {
+            target?.delete()
             FileOpResult.Failure("生成 PDF 失败，请重试")
         }
     }
 
     override fun createImagePdf(uris: List<String>): FileOpResult {
         if (uris.isEmpty()) return FileOpResult.Failure("未选择图片")
-        val bitmaps = ArrayList<Bitmap>()
-        try {
+        if (uris.size > MAX_IMAGE_PDF_PAGES) {
+            return FileOpResult.Failure("一次最多选择 $MAX_IMAGE_PDF_PAGES 张图片")
+        }
+        var document: PdfDocument? = null
+        var target: File? = null
+        var pages = 0
+        return try {
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            val area = RectF(
+                PAGE_MARGIN,
+                PAGE_MARGIN,
+                (PAGE_WIDTH - PAGE_MARGIN).toFloat(),
+                (PAGE_HEIGHT - PAGE_MARGIN).toFloat(),
+            )
+            // 逐张解码 → 绘制 → 立即回收，任意时刻只占一张图片的内存，避免多图 OOM
             for (uri in uris) {
-                decodeSampledBitmap(Uri.parse(uri))?.let { bitmaps += it }
+                val bitmap = decodeSampledBitmap(Uri.parse(uri)) ?: continue
+                try {
+                    val pdf = document ?: PdfDocument().also { document = it }
+                    val page = pdf.startPage(
+                        PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pages + 1).create(),
+                    )
+                    val canvas: Canvas = page.canvas
+                    canvas.drawColor(Color.WHITE)
+                    val scale = minOf(area.width() / bitmap.width, area.height() / bitmap.height)
+                    val drawWidth = bitmap.width * scale
+                    val drawHeight = bitmap.height * scale
+                    val left = area.left + (area.width() - drawWidth) / 2f
+                    val top = area.top + (area.height() - drawHeight) / 2f
+                    val dest = Rect()
+                    dest.set(
+                        left.toInt(),
+                        top.toInt(),
+                        (left + drawWidth).toInt(),
+                        (top + drawHeight).toInt(),
+                    )
+                    canvas.drawBitmap(bitmap, null, dest, paint)
+                    pdf.finishPage(page)
+                    pages++
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
             }
-            if (bitmaps.isEmpty()) return FileOpResult.Failure("无法读取所选图片")
+            val pdf = document
+            if (pdf == null || pages == 0) return FileOpResult.Failure("无法读取所选图片")
             val dir = appDir()
             val name = DocumentNaming.uniqueName(
                 DocumentNaming.pdfFileNameFor("图片转PDF"),
                 dir.list()?.toList().orEmpty(),
             )
-            val target = File(dir, name)
-            writeImagePdf(target, bitmaps)
-            return FileOpResult.Success(DocumentPath.normalize(target.absolutePath), name)
+            val file = File(dir, name)
+            target = file
+            FileOutputStream(file).use { pdf.writeTo(it) }
+            if (!file.isFile || file.length() == 0L) {
+                file.delete()
+                FileOpResult.Failure("生成 PDF 失败，请重试")
+            } else {
+                FileOpResult.Success(DocumentPath.normalize(file.absolutePath), name)
+            }
         } catch (_: Exception) {
-            return FileOpResult.Failure("生成 PDF 失败，请重试")
+            target?.delete()
+            FileOpResult.Failure("生成 PDF 失败，请重试")
         } finally {
-            for (bitmap in bitmaps) {
-                if (!bitmap.isRecycled) bitmap.recycle()
+            try {
+                document?.close()
+            } catch (_: Exception) {
             }
         }
     }
@@ -175,44 +238,6 @@ class LocalDocumentFiles(
                     canvas.drawText(line, MARGIN_LEFT, y, paint)
                     y += LINE_HEIGHT
                 }
-                document.finishPage(page)
-            }
-            FileOutputStream(target).use { document.writeTo(it) }
-        } finally {
-            document.close()
-        }
-        if (!target.isFile || target.length() == 0L) throw IllegalStateException("PDF 写入失败")
-    }
-
-    private fun writeImagePdf(target: File, bitmaps: List<Bitmap>) {
-        val document = PdfDocument()
-        try {
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-            val area = RectF(
-                PAGE_MARGIN,
-                PAGE_MARGIN,
-                (PAGE_WIDTH - PAGE_MARGIN).toFloat(),
-                (PAGE_HEIGHT - PAGE_MARGIN).toFloat(),
-            )
-            bitmaps.forEachIndexed { index, bitmap ->
-                val page = document.startPage(
-                    PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, index + 1).create(),
-                )
-                val canvas: Canvas = page.canvas
-                canvas.drawColor(Color.WHITE)
-                val scale = minOf(area.width() / bitmap.width, area.height() / bitmap.height)
-                val drawWidth = bitmap.width * scale
-                val drawHeight = bitmap.height * scale
-                val left = area.left + (area.width() - drawWidth) / 2f
-                val top = area.top + (area.height() - drawHeight) / 2f
-                val dest = Rect()
-                dest.set(
-                    left.toInt(),
-                    top.toInt(),
-                    (left + drawWidth).toInt(),
-                    (top + drawHeight).toInt(),
-                )
-                canvas.drawBitmap(bitmap, null, dest, paint)
                 document.finishPage(page)
             }
             FileOutputStream(target).use { document.writeTo(it) }
@@ -263,15 +288,20 @@ class LocalDocumentFiles(
             val read = input.read(buffer)
             if (read <= 0) break
             total += read
-            if (total > limit) throw IllegalStateException("文件过大")
+            if (total > limit) throw FileTooLargeException()
             output.write(buffer, 0, read)
         }
         output.flush()
     }
 
+    /** 超过导入 / 转换大小上限时抛出，由调用方给出明确的大小提示并清理半成品文件。 */
+    private class FileTooLargeException : Exception()
+
     private companion object {
         const val MAX_IMPORT_BYTES = 128L * 1024 * 1024
         const val MAX_TEXT_TO_PDF_BYTES = 4L * 1024 * 1024
+        const val MAX_EDIT_BYTES = 4L * 1024 * 1024
+        const val MAX_IMAGE_PDF_PAGES = 50
         const val MAX_IMAGE_SIDE = 2400
         const val PAGE_WIDTH = 595
         const val PAGE_HEIGHT = 842
