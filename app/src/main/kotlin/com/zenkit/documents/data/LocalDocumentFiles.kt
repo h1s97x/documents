@@ -93,7 +93,20 @@ class LocalDocumentFiles(
                 File(dir, unique).also { created = it }
             }
             target.parentFile?.mkdirs()
-            target.outputStream().use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            // 先写同目录临时文件再整体替换，覆盖保存中途失败时原文件内容不会被截断
+            val tmp = File(target.parentFile, ".${target.name}.tmp")
+            val bytes = content.toByteArray(Charsets.UTF_8)
+            try {
+                tmp.outputStream().use { it.write(bytes) }
+                if (!tmp.renameTo(target)) {
+                    // 个别文件系统不支持改名覆盖已有文件，退回直接写入
+                    target.outputStream().use { it.write(bytes) }
+                    tmp.delete()
+                }
+            } catch (e: Exception) {
+                tmp.delete()
+                throw e
+            }
             FileOpResult.Success(DocumentPath.normalize(target.absolutePath), target.name)
         } catch (_: Exception) {
             created?.delete()

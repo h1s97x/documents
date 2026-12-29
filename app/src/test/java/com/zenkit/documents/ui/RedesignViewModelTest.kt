@@ -117,9 +117,17 @@ class RedesignViewModelTest {
         var failMove = false
         var failRestore = false
         var failPurge = false
+        var moveCalls = 0
+        var restoreCalls = 0
+        var purgeCalls = 0
+        var onMove: (() -> Unit)? = null
+        var onRestore: (() -> Unit)? = null
+        var onPurge: (() -> Unit)? = null
         private var counter = 0
 
         override fun moveToRecycle(entry: DocumentEntry, deletedAt: Long): RecycleEntry? {
+            moveCalls++
+            onMove?.invoke()
             if (failMove || entry.path !in repo.existing) return null
             val id = "item_${deletedAt}_${counter++}"
             repo.existing.remove(entry.path)
@@ -132,6 +140,8 @@ class RedesignViewModelTest {
         }
 
         override fun restore(entry: RecycleEntry): String? {
+            restoreCalls++
+            onRestore?.invoke()
             if (failRestore || entry.id !in items) return null
             items.remove(entry.id)
             repo.existing += entry.originalPath
@@ -147,6 +157,8 @@ class RedesignViewModelTest {
         }
 
         override fun purge(entry: RecycleEntry): Boolean {
+            purgeCalls++
+            onPurge?.invoke()
             if (failPurge || entry.id !in items) return false
             items.remove(entry.id)
             return true
@@ -574,6 +586,45 @@ class RedesignViewModelTest {
         vm.clearRecycle()
         assertEquals("部分文件未能删除", vm.state.value.message)
         assertEquals(1, vm.state.value.recycle.size)
+    }
+
+    @Test
+    fun duplicateDeleteRestorePurgeAreIgnoredWhileInFlight() {
+        val repo = FakeRepository()
+        val bin = FakeRecycleBin(repo)
+        val store = FakeRecycleStore()
+        val vm = newViewModel(repository = repo, recycleBin = bin, recycleStore = store, now = { 7_000L })
+        val a = doc("a.pdf", size = 10, modifiedAt = 300, dir = "Download")
+        repo.publish(listOf(a))
+        vm.refreshAccess()
+
+        // 移入回收站处理中再次点击同一文件：只执行一次
+        bin.onMove = { vm.deleteDocument(a) }
+        vm.deleteDocument(a)
+        bin.onMove = null
+        assertEquals(1, bin.moveCalls)
+        assertEquals("已移入回收站：a.pdf", vm.state.value.message)
+        assertEquals(1, vm.state.value.recycle.size)
+        val record = vm.state.value.recycle.single()
+
+        // 恢复处理中再次点击同一条记录：只执行一次
+        bin.onRestore = { vm.restoreRecycle(record.id) }
+        vm.restoreRecycle(record.id)
+        bin.onRestore = null
+        assertEquals(1, bin.restoreCalls)
+        assertEquals("已恢复：a.pdf", vm.state.value.message)
+        assertTrue(vm.state.value.recycle.isEmpty())
+        assertEquals(1, vm.state.value.documents.count { it.path == a.path })
+
+        // 再次删除后彻底删除，处理中再次点击同一条记录：只执行一次
+        vm.deleteDocument(a)
+        val record2 = vm.state.value.recycle.single()
+        bin.onPurge = { vm.purgeRecycle(record2.id) }
+        vm.purgeRecycle(record2.id)
+        bin.onPurge = null
+        assertEquals(1, bin.purgeCalls)
+        assertEquals("已彻底删除：a.pdf", vm.state.value.message)
+        assertEquals(emptyList<RecycleEntry>(), vm.state.value.recycle)
     }
 
     @Test

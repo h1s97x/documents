@@ -63,6 +63,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 应用内页面路由：首页（三 Tab 外壳）、搜索、关于、来源、回收站、文本编辑、阅读器。 */
 sealed interface Route {
@@ -228,6 +230,15 @@ class DocumentsViewModel(
 
     /** 最近一次提取的 PDF 页面文本缓存（仅保留一个文档，避免重复解析）。 */
     private var cachedPdfPages: Pair<String, List<String>>? = null
+
+    /** 正在移入回收站的文档路径，重复点击时直接忽略，避免同一文件被并发移动两次。 */
+    private val deleteInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** 正在恢复 / 彻底删除的回收记录 id，重复点击或与清空并发时直接忽略。 */
+    private val recycleInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** 是否正在清空回收站；清空期间忽略单条恢复 / 彻底删除请求。 */
+    private val clearingRecycle = AtomicBoolean(false)
 
     /** 各文档的阅读位置（最近使用在前），落盘由 [positionStore] 负责。 */
     private var positions: List<ReadingPosition> = emptyList()
@@ -796,97 +807,128 @@ class DocumentsViewModel(
 
     /** 将文档移入回收站：同步从索引与最近记录 / 阅读位置里移除，并触发重扫对齐磁盘。 */
     fun deleteDocument(entry: DocumentEntry) {
+        if (!deleteInFlight.add(entry.path)) return
         val deletedAt = now()
         workScope.launch {
-            val record = withContext(io) { recycleBin.moveToRecycle(entry, deletedAt) }
-            if (!isActive) return@launch
-            if (record == null) {
-                _state.update { it.copy(message = "移入回收站失败：${entry.name}") }
-                return@launch
-            }
-            val addResult = RecycleList.addWithOverflow(_state.value.recycle, record)
-            val updatedRecycle = addResult.entries
-            recycleStore.save(updatedRecycle)
-            // 超出上限被挤出的旧回收记录，其文件一并彻底删除，避免在回收目录里留下孤儿文件
-            if (addResult.dropped.isNotEmpty()) {
-                withContext(io) { addResult.dropped.forEach { recycleBin.purge(it) } }
+            try {
+                val record = withContext(io) { recycleBin.moveToRecycle(entry, deletedAt) }
                 if (!isActive) return@launch
+                if (record == null) {
+                    _state.update { it.copy(message = "移入回收站失败：${entry.name}") }
+                    return@launch
+                }
+                val addResult = RecycleList.addWithOverflow(_state.value.recycle, record)
+                val updatedRecycle = addResult.entries
+                recycleStore.save(updatedRecycle)
+                // 超出上限被挤出的旧回收记录，其文件一并彻底删除，避免在回收目录里留下孤儿文件
+                if (addResult.dropped.isNotEmpty()) {
+                    withContext(io) { addResult.dropped.forEach { recycleBin.purge(it) } }
+                    if (!isActive) return@launch
+                }
+                // 文件已移走，对应路径的 PDF 文本缓存随之失效，避免同一路径后续新文件复用旧内容
+                if (cachedPdfPages?.first == entry.path) cachedPdfPages = null
+                val s0 = _state.value
+                val newRecents = s0.recents.filterNot { it.path == entry.path }
+                if (newRecents.size != s0.recents.size) recentStore.save(newRecents)
+                val newPositions = positions.filterNot { it.path == entry.path }
+                if (newPositions.size != positions.size) {
+                    positions = newPositions
+                    positionStore.save(newPositions)
+                }
+                _state.update { s ->
+                    derive(
+                        s.copy(
+                            recycle = updatedRecycle,
+                            infoEntry = s.infoEntry?.takeUnless { it.path == entry.path },
+                            documents = s.documents.filterNot { it.path == entry.path },
+                            recents = newRecents,
+                            recentDocs = s.recentDocs.filterNot { it.entry.path == entry.path },
+                            reader = s.reader?.takeUnless { it.path == entry.path },
+                            route = if ((s.route as? Route.Reader)?.path == entry.path ||
+                                (s.route as? Route.PdfReader)?.path == entry.path
+                            ) Route.Home else s.route,
+                            message = "已移入回收站：${entry.name}",
+                        ),
+                    )
+                }
+                ensureIndex(force = true)
+            } finally {
+                deleteInFlight.remove(entry.path)
             }
-            val s0 = _state.value
-            val newRecents = s0.recents.filterNot { it.path == entry.path }
-            if (newRecents.size != s0.recents.size) recentStore.save(newRecents)
-            val newPositions = positions.filterNot { it.path == entry.path }
-            if (newPositions.size != positions.size) {
-                positions = newPositions
-                positionStore.save(newPositions)
-            }
-            _state.update { s ->
-                derive(
-                    s.copy(
-                        recycle = updatedRecycle,
-                        infoEntry = s.infoEntry?.takeUnless { it.path == entry.path },
-                        documents = s.documents.filterNot { it.path == entry.path },
-                        recents = newRecents,
-                        recentDocs = s.recentDocs.filterNot { it.entry.path == entry.path },
-                        reader = s.reader?.takeUnless { it.path == entry.path },
-                        route = if ((s.route as? Route.Reader)?.path == entry.path ||
-                            (s.route as? Route.PdfReader)?.path == entry.path
-                        ) Route.Home else s.route,
-                        message = "已移入回收站：${entry.name}",
-                    ),
-                )
-            }
-            ensureIndex(force = true)
         }
     }
 
     /** 从回收站恢复到原位置（重名自动追加序号）；成功后在后台重扫。 */
     fun restoreRecycle(id: String) {
-        val record = RecycleList.find(_state.value.recycle, id) ?: return
+        // 清空进行中或同一记录已有请求在处理时直接忽略，避免重复点击对已移走的文件再次恢复
+        if (clearingRecycle.get() || !recycleInFlight.add(id)) return
+        val record = RecycleList.find(_state.value.recycle, id)
+        if (record == null) {
+            recycleInFlight.remove(id)
+            return
+        }
         workScope.launch {
-            val restoredPath = withContext(io) { recycleBin.restore(record) }
-            if (!isActive) return@launch
-            if (restoredPath == null) {
-                _state.update { it.copy(message = "恢复失败：${record.name}") }
-                return@launch
+            try {
+                val restoredPath = withContext(io) { recycleBin.restore(record) }
+                if (!isActive) return@launch
+                if (restoredPath == null) {
+                    _state.update { it.copy(message = "恢复失败：${record.name}") }
+                    return@launch
+                }
+                val updated = RecycleList.remove(_state.value.recycle, id)
+                recycleStore.save(updated)
+                val restoredName = DocumentPath.nameOf(restoredPath)
+                _state.update { it.copy(recycle = updated, message = "已恢复：$restoredName") }
+                ensureIndex(force = true)
+            } finally {
+                recycleInFlight.remove(id)
             }
-            val updated = RecycleList.remove(_state.value.recycle, id)
-            recycleStore.save(updated)
-            val restoredName = DocumentPath.nameOf(restoredPath)
-            _state.update { it.copy(recycle = updated, message = "已恢复：$restoredName") }
-            ensureIndex(force = true)
         }
     }
 
     /** 彻底删除回收站中的一条记录（不可恢复）。 */
     fun purgeRecycle(id: String) {
-        val record = RecycleList.find(_state.value.recycle, id) ?: return
+        if (clearingRecycle.get() || !recycleInFlight.add(id)) return
+        val record = RecycleList.find(_state.value.recycle, id)
+        if (record == null) {
+            recycleInFlight.remove(id)
+            return
+        }
         workScope.launch {
-            val ok = withContext(io) { recycleBin.purge(record) }
-            if (!isActive) return@launch
-            if (!ok) {
-                _state.update { it.copy(message = "彻底删除失败：${record.name}") }
-                return@launch
+            try {
+                val ok = withContext(io) { recycleBin.purge(record) }
+                if (!isActive) return@launch
+                if (!ok) {
+                    _state.update { it.copy(message = "彻底删除失败：${record.name}") }
+                    return@launch
+                }
+                val updated = RecycleList.remove(_state.value.recycle, id)
+                recycleStore.save(updated)
+                _state.update { it.copy(recycle = updated, message = "已彻底删除：${record.name}") }
+            } finally {
+                recycleInFlight.remove(id)
             }
-            val updated = RecycleList.remove(_state.value.recycle, id)
-            recycleStore.save(updated)
-            _state.update { it.copy(recycle = updated, message = "已彻底删除：${record.name}") }
         }
     }
 
-    /** 清空回收站：逐条彻底删除，删除失败的文件保留在列表里。 */
+    /** 清空回收站：逐条彻底删除，删除失败的文件保留在列表里；正在恢复 / 删除的单条记录不重复处理。 */
     fun clearRecycle() {
-        val entries = _state.value.recycle
+        val entries = _state.value.recycle.filterNot { it.id in recycleInFlight }
         if (entries.isEmpty()) return
+        if (!clearingRecycle.compareAndSet(false, true)) return
         workScope.launch {
-            val kept = withContext(io) { entries.filterNot { recycleBin.purge(it) } }
-            if (!isActive) return@launch
-            recycleStore.save(kept)
-            _state.update {
-                it.copy(
-                    recycle = kept,
-                    message = if (kept.isEmpty()) "回收站已清空" else "部分文件未能删除",
-                )
+            try {
+                val kept = withContext(io) { entries.filterNot { recycleBin.purge(it) } }
+                if (!isActive) return@launch
+                recycleStore.save(kept)
+                _state.update {
+                    it.copy(
+                        recycle = kept,
+                        message = if (kept.isEmpty()) "回收站已清空" else "部分文件未能删除",
+                    )
+                }
+            } finally {
+                clearingRecycle.set(false)
             }
         }
     }
