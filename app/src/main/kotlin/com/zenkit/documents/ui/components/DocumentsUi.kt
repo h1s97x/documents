@@ -1,6 +1,8 @@
 package com.zenkit.documents.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,12 +10,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,8 +47,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -60,6 +68,7 @@ import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.ThemeMode
 import com.zenkit.documents.domain.ViewMode
 import com.zenkit.documents.ui.RecentDocument
+import com.zenkit.documents.ui.scaledHeightDp
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
 import com.zenkit.documents.ui.theme.kindTone
@@ -123,23 +132,31 @@ fun HeaderIconButton(
 ) {
     val palette = LocalDocumentsPalette.current
     val bordered = background != Color.Transparent
+    // 48dp 触控热区，内部保留 40dp 的圆形视觉尺寸
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(background)
-            .then(if (bordered) Modifier.border(1.dp, palette.hairline, CircleShape) else Modifier)
             .pressClickable(role = Role.Button, pressedScale = 0.88f, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        DocIcon(
-            kind = icon,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = tint,
-            strokeWidth = 2.dp,
-        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(background)
+                .then(if (bordered) Modifier.border(1.dp, palette.hairline, CircleShape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            DocIcon(
+                kind = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = tint,
+                strokeWidth = 2.dp,
+            )
+        }
     }
 }
 
@@ -153,22 +170,30 @@ fun RoundTextButton(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
+    // 48dp 触控热区，内部保留 40dp 的圆形视觉尺寸
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(palette.surfaceHigh)
-            .border(1.dp, palette.hairline, CircleShape)
             .pressClickable(enabled = enabled, role = Role.Button, pressedScale = 0.88f, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (enabled) palette.text else palette.muted.copy(alpha = 0.45f),
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(palette.surfaceHigh)
+                .border(1.dp, palette.hairline, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (enabled) palette.text else palette.muted.copy(alpha = 0.45f),
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -542,6 +567,7 @@ fun FilterPill(
             .background(background)
             .then(if (selected) Modifier else Modifier.border(1.dp, palette.hairline, DocumentsShapes.Pill))
             .pressClickable(role = Role.Tab, pressedScale = 0.94f, onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -589,6 +615,7 @@ fun ChoicePill(
             .background(background)
             .then(if (selected) Modifier else Modifier.border(1.dp, palette.hairline, DocumentsShapes.Pill))
             .pressClickable(role = Role.RadioButton, pressedScale = 0.94f, onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -643,64 +670,69 @@ fun ViewModeToggle(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
-    Row(
+    val fontScale = LocalDensity.current.fontScale
+    val barHeight = scaledHeightDp(34, fontScale).dp
+    val options = listOf(
+        Triple(ViewMode.LIST, DocIconKind.List, "列表视图"),
+        Triple(ViewMode.GRID, DocIconKind.Grid, "网格视图"),
+    )
+    val selectedIndex = if (mode == ViewMode.LIST) 0 else 1
+    BoxWithConstraints(
         modifier = modifier
+            .height(barHeight)
             .clip(DocumentsShapes.Pill)
             .background(palette.surfaceAlt)
             .border(1.dp, palette.hairline, DocumentsShapes.Pill)
             .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        ViewModeItem(
-            icon = DocIconKind.List,
-            description = "列表视图",
-            selected = mode == ViewMode.LIST,
-            onClick = { onSelect(ViewMode.LIST) },
+        val itemWidth = maxWidth / options.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = itemWidth * selectedIndex,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+            label = "viewModeIndicator",
         )
-        Spacer(Modifier.width(2.dp))
-        ViewModeItem(
-            icon = DocIconKind.Grid,
-            description = "网格视图",
-            selected = mode == ViewMode.GRID,
-            onClick = { onSelect(ViewMode.GRID) },
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(itemWidth)
+                .fillMaxHeight()
+                .clip(DocumentsShapes.Pill)
+                .background(palette.surfaceHigh),
         )
-    }
-}
-
-@Composable
-private fun ViewModeItem(
-    icon: DocIconKind,
-    description: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val palette = LocalDocumentsPalette.current
-    val background by animateColorAsState(
-        targetValue = if (selected) palette.surfaceHigh else Color.Transparent,
-        animationSpec = tween(durationMillis = 160),
-        label = "viewToggleBg",
-    )
-    val tint by animateColorAsState(
-        targetValue = if (selected) palette.onAccentSoft else palette.muted,
-        animationSpec = tween(durationMillis = 160),
-        label = "viewToggleTint",
-    )
-    Box(
-        modifier = Modifier
-            .size(width = 34.dp, height = 30.dp)
-            .clip(DocumentsShapes.Pill)
-            .background(background)
-            .pressClickable(role = Role.RadioButton, pressedScale = 0.9f, haptic = true, onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        DocIcon(
-            kind = icon,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = tint,
-            strokeWidth = 2.dp,
-        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            options.forEachIndexed { index, (option, icon, description) ->
+                val selected = index == selectedIndex
+                val tint by animateColorAsState(
+                    targetValue = if (selected) palette.onAccentSoft else palette.muted,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "viewToggleTint",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressClickable(
+                            role = Role.RadioButton,
+                            pressedScale = 0.9f,
+                            haptic = true,
+                            onClick = { if (!selected) onSelect(option) },
+                        )
+                        .semantics {
+                            contentDescription = description
+                            this.selected = selected
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DocIcon(
+                        kind = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = tint,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -734,10 +766,11 @@ fun SearchField(
             runCatching { focusRequester.requestFocus() }
         }
     }
+    val fontScale = LocalDensity.current.fontScale
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
+            .heightIn(min = scaledHeightDp(46, fontScale).dp)
             .clip(DocumentsShapes.Pill)
             .background(container)
             .border(1.5.dp, outline, DocumentsShapes.Pill)
@@ -804,6 +837,7 @@ fun AccentPillButton(
     enabled: Boolean = true,
 ) {
     val palette = LocalDocumentsPalette.current
+    val fontScale = LocalDensity.current.fontScale
     val shape = DocumentsShapes.Pill
     val brush = if (enabled) {
         Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep))
@@ -812,7 +846,7 @@ fun AccentPillButton(
     }
     Box(
         modifier = modifier
-            .heightIn(min = 52.dp)
+            .heightIn(min = scaledHeightDp(52, fontScale).dp)
             .shadow(
                 elevation = if (enabled) 10.dp else 0.dp,
                 shape = shape,
@@ -843,9 +877,10 @@ fun SecondaryPillButton(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
+    val fontScale = LocalDensity.current.fontScale
     Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = scaledHeightDp(48, fontScale).dp)
             .clip(DocumentsShapes.Pill)
             .background(palette.surfaceHigh)
             .border(1.dp, palette.hairline, DocumentsShapes.Pill)
