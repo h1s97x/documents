@@ -11,6 +11,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,8 +58,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -367,25 +380,11 @@ private fun PdfPage(
         }
         val image = bitmap
         when {
-            image != null -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val shape = RoundedCornerShape(10.dp)
-                Image(
-                    bitmap = image.asImageBitmap(),
-                    contentDescription = "第 ${index + 1} 页",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(image.width.toFloat() / image.height.coerceAtLeast(1).toFloat())
-                        .shadow(6.dp, shape)
-                        .clip(shape),
-                )
-            }
+            image != null -> ZoomablePage(
+                image = image,
+                pageNumber = index + 1,
+                modifier = Modifier.fillMaxSize(),
+            )
 
             failed -> Text(
                 text = "第 ${index + 1} 页渲染失败",
@@ -403,6 +402,164 @@ private fun PdfPage(
                 color = palette.accent,
                 strokeWidth = 2.5.dp,
             )
+        }
+    }
+}
+
+private const val MAX_PDF_ZOOM = 3f
+private const val DOUBLE_TAP_ZOOM = 2f
+
+/**
+ * 可缩放的一页 PDF：1x 时沿用纵向滚动查看整页；双指捏合或双击放大到 1–3x 后，
+ * 单指拖动平移（横向不再触发翻页），缩回 1x 自动回到普通滚动。
+ */
+@Composable
+private fun ZoomablePage(
+    image: Bitmap,
+    pageNumber: Int,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(
+        modifier = modifier.clipToBounds(),
+    ) {
+        val density = LocalDensity.current
+        val viewportWidth = constraints.maxWidth.toFloat()
+        val viewportHeight = constraints.maxHeight.toFloat()
+        val topPadPx = with(density) { 8.dp.toPx() }
+        val ratio = image.width.toFloat() / image.height.coerceAtLeast(1).toFloat()
+        val baseHeight = viewportWidth / ratio
+        val shape = RoundedCornerShape(10.dp)
+        val pageWidth = maxWidth
+
+        var scale by remember(image) { mutableFloatStateOf(1f) }
+        var centerX by remember(image) { mutableFloatStateOf(viewportWidth / 2f) }
+        var centerY by remember(image) { mutableFloatStateOf(baseHeight / 2f) }
+        val scrollState = rememberScrollState()
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(image, viewportWidth, viewportHeight, baseHeight) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var zooming = false
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val active = event.changes.count { it.pressed || it.previousPressed }
+                            if (active >= 2) zooming = true
+                            val currentScale = scale
+                            if (zooming || currentScale > 1.001f) {
+                                val zoomChange = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                if (currentScale <= 1.001f) {
+                                    // 从 1x 进入缩放：以当前滚动位置对应的视图中心为起点
+                                    centerX = viewportWidth / 2f
+                                    centerY = (scrollState.value + viewportHeight / 2f - topPadPx)
+                                        .coerceIn(0f, baseHeight)
+                                }
+                                val pannedX = centerX - pan.x / currentScale
+                                val pannedY = centerY - pan.y / currentScale
+                                val nextScale = (currentScale * zoomChange).coerceIn(1f, MAX_PDF_ZOOM)
+                                val ox = centroid.x - viewportWidth / 2f
+                                val oy = centroid.y - viewportHeight / 2f
+                                // 捏合中心下的内容点缩放前后保持不动
+                                val contentX = pannedX + ox / currentScale
+                                val contentY = pannedY + oy / currentScale
+                                var nextX = contentX - ox / nextScale
+                                var nextY = contentY - oy / nextScale
+                                val halfX = viewportWidth / (2f * nextScale)
+                                nextX = nextX.coerceIn(halfX, (viewportWidth - halfX).coerceAtLeast(halfX))
+                                if (baseHeight * nextScale <= viewportHeight) {
+                                    nextY = baseHeight / 2f
+                                } else {
+                                    val halfY = viewportHeight / (2f * nextScale)
+                                    nextY = nextY.coerceIn(halfY, baseHeight - halfY)
+                                }
+                                if (nextScale <= 1.001f) {
+                                    val desired = (nextY - viewportHeight / 2f + topPadPx)
+                                        .coerceIn(0f, scrollState.maxValue.toFloat())
+                                    scale = 1f
+                                    centerX = viewportWidth / 2f
+                                    centerY = baseHeight / 2f
+                                    scrollState.dispatchRawDelta(desired - scrollState.value)
+                                } else {
+                                    scale = nextScale
+                                    centerX = nextX
+                                    centerY = nextY
+                                }
+                                event.changes.forEach { if (it.position != it.previousPosition) it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(image, viewportWidth, viewportHeight, baseHeight) {
+                    detectTapGestures(
+                        onDoubleTap = { tap ->
+                            if (scale <= 1.001f) {
+                                val target = DOUBLE_TAP_ZOOM
+                                val halfX = viewportWidth / (2f * target)
+                                val contentX = tap.x
+                                val contentY = scrollState.value + tap.y - topPadPx
+                                centerX = contentX.coerceIn(halfX, (viewportWidth - halfX).coerceAtLeast(halfX))
+                                centerY = if (baseHeight * target <= viewportHeight) {
+                                    baseHeight / 2f
+                                } else {
+                                    val halfY = viewportHeight / (2f * target)
+                                    contentY.coerceIn(halfY, baseHeight - halfY)
+                                }
+                                scale = target
+                            } else {
+                                val desired = (centerY - viewportHeight / 2f + topPadPx)
+                                    .coerceIn(0f, scrollState.maxValue.toFloat())
+                                scale = 1f
+                                centerX = viewportWidth / 2f
+                                centerY = baseHeight / 2f
+                                scrollState.dispatchRawDelta(desired - scrollState.value)
+                            }
+                        },
+                    )
+                },
+        ) {
+            if (scale <= 1.001f) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Spacer(Modifier.height(8.dp))
+                    Image(
+                        bitmap = image.asImageBitmap(),
+                        contentDescription = "第 $pageNumber 页",
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(ratio)
+                            .shadow(6.dp, shape)
+                            .clip(shape),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            } else {
+                Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = "第 $pageNumber 页",
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier
+                        .width(pageWidth)
+                        .aspectRatio(ratio)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            translationX = viewportWidth / 2f - centerX * scale
+                            translationY = viewportHeight / 2f - centerY * scale
+                        }
+                        .shadow(6.dp, shape)
+                        .clip(shape),
+                )
+            }
         }
     }
 }
