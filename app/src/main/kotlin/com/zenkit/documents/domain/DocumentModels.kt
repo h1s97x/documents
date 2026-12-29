@@ -20,7 +20,7 @@ val SortOrder.defaultDescending: Boolean
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 /** 无法在应用内查看的原因。 */
-enum class UnsupportedReason { LEGACY_DOC, READ_FAILED, TOO_LARGE }
+enum class UnsupportedReason { LEGACY_DOC, UNSUPPORTED_FORMAT, READ_FAILED, TOO_LARGE }
 
 data class DocumentEntry(
     val path: String,

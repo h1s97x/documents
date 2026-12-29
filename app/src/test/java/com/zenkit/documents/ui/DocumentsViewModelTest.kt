@@ -44,10 +44,12 @@ class DocumentsViewModelTest {
         val textEncodings = mutableListOf<TextEncoding?>()
         var wordResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
         var rtfResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        var officeResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
         var textError: Exception? = null
         var textCalls = 0
         var wordCalls = 0
         var rtfCalls = 0
+        var officeCalls = 0
         var pdfPages: List<String> = emptyList()
         var pdfError: Exception? = null
         var pdfCalls = 0
@@ -83,6 +85,11 @@ class DocumentsViewModelTest {
         override fun readRtfDocument(path: String): TextLoadResult {
             rtfCalls++
             return rtfResult
+        }
+
+        override fun readOfficeDocument(path: String): TextLoadResult {
+            officeCalls++
+            return officeResult
         }
 
         override fun readPdfTextPages(path: String): List<String> {
@@ -822,9 +829,29 @@ class DocumentsViewModelTest {
     }
 
     @Test
-    fun openOtherFormatReportsUnsupportedWithoutReading() {
+    fun openXlsxExtractsTextViaOfficeReader() {
         val repository = FakeRepository()
         val entry = doc("sheet.xlsx")
+        repository.publish(listOf(entry))
+        repository.officeResult = TextLoadResult.Success("[Sheet1]\n姓名\t分数\n张三\t90", encoding = null, truncated = false)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(entry)
+
+        val reader = vm.state.value.reader!!
+        assertEquals(DocumentKind.OTHER, reader.kind)
+        val content = reader.content as ReaderContent.Text
+        assertEquals("[Sheet1]\n姓名\t分数\n张三\t90", content.text)
+        assertNull(content.encodingName)
+        assertEquals(1, repository.officeCalls)
+        assertEquals(0, repository.textCalls)
+    }
+
+    @Test
+    fun openOtherFormatReportsUnsupportedWithoutReading() {
+        val repository = FakeRepository()
+        val entry = doc("legacy.xls")
         repository.publish(listOf(entry))
         val vm = newViewModel(repository = repository)
         vm.refreshAccess()
@@ -833,9 +860,10 @@ class DocumentsViewModelTest {
 
         val reader = vm.state.value.reader!!
         assertEquals(DocumentKind.OTHER, reader.kind)
-        assertEquals(ReaderContent.Unsupported(UnsupportedReason.READ_FAILED), reader.content)
+        assertEquals(ReaderContent.Unsupported(UnsupportedReason.UNSUPPORTED_FORMAT), reader.content)
         assertEquals(0, repository.textCalls)
         assertEquals(0, repository.wordCalls)
+        assertEquals(0, repository.officeCalls)
     }
 
     @Test

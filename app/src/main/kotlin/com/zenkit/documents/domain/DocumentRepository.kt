@@ -28,6 +28,9 @@ interface DocumentRepository {
     /** .rtf 文件：提取正文纯文本；失败时给出原因。 */
     fun readRtfDocument(path: String): TextLoadResult
 
+    /** .xlsx / .pptx / .ods / .odp / .epub：从压缩包中提取纯文本；不支持的扩展名由调用方自行判定。 */
+    fun readOfficeDocument(path: String): TextLoadResult
+
     /** PDF 每页文本（供页内搜索）；加密、扫描件或无法解析时返回空列表。 */
     fun readPdfTextPages(path: String): List<String>
 

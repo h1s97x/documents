@@ -8,6 +8,7 @@ import com.zenkit.documents.domain.DocumentScanner
 import com.zenkit.documents.domain.DocxFormatException
 import com.zenkit.documents.domain.DocxTextExtractor
 import com.zenkit.documents.domain.EncodingDetector
+import com.zenkit.documents.domain.OfficeTextExtractor
 import com.zenkit.documents.domain.PdfTextExtractor
 import com.zenkit.documents.domain.RtfTextExtractor
 import com.zenkit.documents.domain.TextEncoding
@@ -86,6 +87,22 @@ class LocalDocumentRepository(
                 encoding = null,
                 truncated = extracted.truncated || size > bytes.size,
             )
+        } catch (_: Exception) {
+            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        }
+    }
+
+    override fun readOfficeDocument(path: String): TextLoadResult {
+        val file = File(path)
+        val extension = file.extension.lowercase()
+        if (!OfficeTextExtractor.supports(extension)) return TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        if (!file.isFile) return TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        if (file.length() > maxDocxBytes) return TextLoadResult.Failure(UnsupportedReason.TOO_LARGE)
+        return try {
+            FileInputStream(file).use { input ->
+                val extracted = OfficeTextExtractor.extract(input, extension)
+                TextLoadResult.Success(text = extracted.text, encoding = null, truncated = extracted.truncated)
+            }
         } catch (_: Exception) {
             TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
         }

@@ -16,6 +16,7 @@ import com.zenkit.documents.domain.DocumentSorter
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
+import com.zenkit.documents.domain.OfficeTextExtractor
 import com.zenkit.documents.domain.PdfSearch
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.domain.ReaderSettings
@@ -546,8 +547,13 @@ class DocumentsViewModel(
             else -> ReaderContent.Unsupported(UnsupportedReason.LEGACY_DOC)
         }
 
-        // PDF 走独立阅读器；其他格式暂不支持应用内查看
-        DocumentKind.PDF, DocumentKind.OTHER -> ReaderContent.Unsupported(UnsupportedReason.READ_FAILED)
+        // PDF 走独立阅读器；可预览的压缩文档格式提取纯文本，其余格式提示暂不支持
+        DocumentKind.PDF -> ReaderContent.Unsupported(UnsupportedReason.READ_FAILED)
+        DocumentKind.OTHER -> if (OfficeTextExtractor.supports(entry.extension)) {
+            textContent(repository.readOfficeDocument(entry.path))
+        } else {
+            ReaderContent.Unsupported(UnsupportedReason.UNSUPPORTED_FORMAT)
+        }
     }
 
     private fun textContent(result: TextLoadResult): ReaderContent = when (result) {
