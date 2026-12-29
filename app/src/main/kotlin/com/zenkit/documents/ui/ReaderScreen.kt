@@ -1,6 +1,7 @@
 package com.zenkit.documents.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,10 +26,17 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -62,6 +70,9 @@ import com.zenkit.documents.ui.components.label
 import com.zenkit.documents.ui.theme.DocumentsPalette
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * 文本类文档阅读器：纯文本 / Markdown / DOCX 纯文本，以及旧版格式与其他格式的不支持提示。
@@ -76,6 +87,26 @@ fun ReaderScreen(
     val reader = state.reader
     val content = reader?.content
     val readable = content is ReaderContent.Text || content is ReaderContent.Markdown
+    val path = reader?.path
+    // 每个文档一份滚动状态：首次进入用上次保存的偏移作为初始值
+    val scrollState = rememberSaveable(path, saver = ScrollState.Saver) {
+        ScrollState(initial = (state.resumePosition?.scroll ?: 0).coerceAtLeast(0))
+    }
+    // 滚动停稳 350ms 后记录位置；页面销毁时立即补记一次
+    LaunchedEffect(path) {
+        if (path == null) return@LaunchedEffect
+        snapshotFlow { scrollState.value }
+            .distinctUntilChanged()
+            .collectLatest { value ->
+                delay(350)
+                viewModel.onTextScroll(path, value)
+            }
+    }
+    DisposableEffect(path) {
+        onDispose {
+            if (path != null) viewModel.onTextScroll(path, scrollState.value)
+        }
+    }
 
     DocumentsBackdrop {
         Scaffold(
@@ -132,11 +163,22 @@ fun ReaderScreen(
                     content is ReaderContent.Text -> TextDocumentView(
                         content = content,
                         fontSizeSp = state.fontSizeSp,
+                        scrollState = scrollState,
                     )
 
                     content is ReaderContent.Markdown -> MarkdownDocumentView(
                         blocks = content.blocks,
                         fontSizeSp = state.fontSizeSp,
+                        scrollState = scrollState,
+                    )
+                }
+                if (readable) {
+                    ReadingProgressBar(
+                        scrollState = scrollState,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
                     )
                 }
             }
@@ -284,16 +326,47 @@ private fun UnsupportedView(
     }
 }
 
+/** 阅读进度细条：贴在正文顶部，按滚动比例填充；文档不足一屏时不显示。 */
+@Composable
+private fun ReadingProgressBar(
+    scrollState: ScrollState,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    val maxValue = scrollState.maxValue
+    if (maxValue <= 0 || maxValue == Int.MAX_VALUE) return
+    Box(
+        modifier = modifier
+            .height(3.dp)
+            .clip(DocumentsShapes.Pill)
+            .background(palette.track)
+            .drawBehind {
+                val max = scrollState.maxValue
+                if (max > 0) {
+                    val fraction = (scrollState.value.toFloat() / max).coerceIn(0f, 1f)
+                    if (fraction > 0f) {
+                        drawRoundRect(
+                            color = palette.accent,
+                            size = Size(size.width * fraction, size.height),
+                            cornerRadius = CornerRadius(size.height / 2f),
+                        )
+                    }
+                }
+            },
+    )
+}
+
 @Composable
 private fun TextDocumentView(
     content: ReaderContent.Text,
     fontSizeSp: Int,
+    scrollState: ScrollState,
 ) {
     val palette = LocalDocumentsPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp),
     ) {
         SelectionContainer {
@@ -331,12 +404,13 @@ private fun TextDocumentView(
 private fun MarkdownDocumentView(
     blocks: List<MdBlock>,
     fontSizeSp: Int,
+    scrollState: ScrollState,
 ) {
     val palette = LocalDocumentsPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp),
     ) {
         SelectionContainer {

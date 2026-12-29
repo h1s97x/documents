@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +63,6 @@ import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.DocumentsBackdrop
-import com.zenkit.documents.ui.components.DocumentsLoading
 import com.zenkit.documents.ui.components.EmptyState
 import com.zenkit.documents.ui.components.HeaderIconButton
 import com.zenkit.documents.ui.components.SearchField
@@ -70,6 +70,7 @@ import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
 import java.io.File
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -87,21 +88,28 @@ fun PdfReaderScreen(
         state.documents.firstOrNull { it.path == path }?.name ?: DocumentPath.nameOf(path)
     }
 
-    var session by remember(path) { mutableStateOf<PdfSession?>(null) }
-    var openFailed by remember(path) { mutableStateOf(false) }
-    DisposableEffect(path) {
-        val opened = PdfSession.open(File(path))
-        if (opened != null) {
-            session = opened
-        } else {
-            openFailed = true
-        }
-        onDispose { opened?.close() }
+    // 同步打开：首帧即可拿到页数，才能按上次阅读位置直接定位到对应页
+    val session = remember(path) { PdfSession.open(File(path)) }
+    DisposableEffect(session) {
+        onDispose { session?.close() }
     }
 
     var searchOpen by remember(path) { mutableStateOf(false) }
-    val pagerState = rememberPagerState(pageCount = { session?.pageCount ?: 0 })
+    val initialPage = session?.let { opened ->
+        (state.resumePosition?.page ?: 0).coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
+    } ?: 0
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { session?.pageCount ?: 0 })
     val scope = rememberCoroutineScope()
+
+    // 翻页停稳后记录页码；离开阅读器时再按当前页补记一次
+    LaunchedEffect(pagerState, path) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page -> viewModel.onPdfPageChanged(path, page) }
+    }
+    DisposableEffect(path) {
+        onDispose { viewModel.onPdfPageChanged(path, pagerState.currentPage) }
+    }
 
     DocumentsBackdrop {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -131,15 +139,10 @@ fun PdfReaderScreen(
             ) {
                 val current = session
                 when {
-                    openFailed -> EmptyState(
+                    current == null -> EmptyState(
                         title = "无法打开这个 PDF",
                         description = "文件可能已损坏、被密码保护或已被移动。可返回首页刷新后重试。",
                         icon = DocIconKind.Warning,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-
-                    current == null -> DocumentsLoading(
-                        text = "正在打开 PDF…",
                         modifier = Modifier.align(Alignment.Center),
                     )
 

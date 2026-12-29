@@ -8,6 +8,8 @@ import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.ReaderSettings
+import com.zenkit.documents.domain.ReadingPosition
+import com.zenkit.documents.domain.ReadingPositionStore
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.SettingsStore
@@ -104,6 +106,18 @@ class DocumentsViewModelTest {
         }
     }
 
+    private class FakePositionStore(initial: List<ReadingPosition> = emptyList()) : ReadingPositionStore {
+        var stored: List<ReadingPosition> = initial
+        var saveCalls = 0
+
+        override fun load(): List<ReadingPosition> = stored
+
+        override fun save(positions: List<ReadingPosition>) {
+            stored = positions
+            saveCalls++
+        }
+    }
+
     private fun doc(name: String, size: Long = 100, modifiedAt: Long = 0, dir: String = "") =
         DocumentEntry(
             path = "/storage/emulated/0/${if (dir.isEmpty()) "" else "$dir/"}$name",
@@ -116,11 +130,13 @@ class DocumentsViewModelTest {
         repository: FakeRepository = FakeRepository(),
         recents: FakeRecentStore = FakeRecentStore(),
         settings: FakeSettingsStore = FakeSettingsStore(),
+        positions: FakePositionStore = FakePositionStore(),
         now: () -> Long = { 1_000L },
     ): DocumentsViewModel = DocumentsViewModel(
         repository = repository,
         recentStore = recents,
         settingsStore = settings,
+        positionStore = positions,
         io = Dispatchers.Unconfined,
         scope = CoroutineScope(Dispatchers.Unconfined),
         now = now,
@@ -907,6 +923,73 @@ class DocumentsViewModelTest {
         assertEquals(0L, info?.modifiedAt)
         vm.dismissInfo()
         assertNull(vm.state.value.infoEntry)
+    }
+
+    // ---------- 阅读位置记忆 ----------
+
+    @Test
+    fun openingPdfRestoresSavedPageAndRecordsPageChanges() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf")
+        repository.publish(listOf(pdf))
+        val positions = FakePositionStore(listOf(ReadingPosition(pdf.path, page = 3)))
+        val vm = newViewModel(repository = repository, positions = positions)
+        vm.refreshAccess()
+
+        vm.openDocument(pdf)
+        assertEquals(Route.PdfReader(pdf.path), vm.state.value.route)
+        assertEquals(3, vm.state.value.resumePosition?.page)
+
+        vm.onPdfPageChanged(pdf.path, 6)
+        assertEquals(ReadingPosition(pdf.path, page = 6), positions.stored.first())
+        assertEquals(6, vm.state.value.resumePosition?.page)
+
+        vm.back()
+        assertNull(vm.state.value.resumePosition)
+        vm.openDocument(pdf)
+        assertEquals(6, vm.state.value.resumePosition?.page)
+    }
+
+    @Test
+    fun openingTextRestoresSavedScrollAndRecordsScrollChanges() {
+        val repository = FakeRepository()
+        val text = doc("notes.txt")
+        repository.publish(listOf(text))
+        repository.textResult = TextLoadResult.Success("正文", TextEncoding.UTF_8, truncated = false)
+        val positions = FakePositionStore(listOf(ReadingPosition(text.path, scroll = 720)))
+        val vm = newViewModel(repository = repository, positions = positions)
+        vm.refreshAccess()
+
+        vm.openDocument(text)
+        assertEquals(Route.Reader(text.path), vm.state.value.route)
+        assertEquals(720, vm.state.value.resumePosition?.scroll)
+
+        vm.onTextScroll(text.path, 1480)
+        assertEquals(ReadingPosition(text.path, scroll = 1480), positions.stored.first())
+
+        // 回到顶部视为从头阅读：移除记录，下次打开不再恢复
+        vm.onTextScroll(text.path, 0)
+        assertTrue(positions.stored.isEmpty())
+        assertNull(vm.state.value.resumePosition)
+    }
+
+    @Test
+    fun scrollRecordsForOtherPathsDoNotTouchCurrentRoute() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf")
+        repository.publish(listOf(pdf))
+        val positions = FakePositionStore()
+        val vm = newViewModel(repository = repository, positions = positions)
+        vm.refreshAccess()
+        vm.openDocument(pdf)
+
+        vm.onTextScroll("/storage/emulated/0/other.txt", 300)
+        vm.onPdfPageChanged("", 4)
+        vm.onTextScroll("", 10)
+
+        assertNull(vm.state.value.resumePosition)
+        assertEquals(listOf(ReadingPosition("/storage/emulated/0/other.txt", scroll = 300)), positions.stored)
+        assertEquals(1, positions.saveCalls)
     }
 
     @Test

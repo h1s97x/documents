@@ -4,6 +4,9 @@ import android.content.Context
 import com.zenkit.documents.domain.CategoryFilter
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.ReaderSettings
+import com.zenkit.documents.domain.ReadingPosition
+import com.zenkit.documents.domain.ReadingPositionCodec
+import com.zenkit.documents.domain.ReadingPositionStore
 import com.zenkit.documents.domain.RecentCodec
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentStore
@@ -24,6 +27,22 @@ class SharedPrefsRecentStore(context: Context) : RecentStore {
     private companion object {
         const val PREFS_NAME = "documents_recent"
         const val KEY_RECENT = "recent_v1"
+    }
+}
+
+class SharedPrefsReadingPositionStore(context: Context) : ReadingPositionStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): List<ReadingPosition> =
+        ReadingPositionCodec.decode(prefs.getString(KEY_POSITIONS, "").orEmpty())
+
+    override fun save(positions: List<ReadingPosition>) {
+        prefs.edit().putString(KEY_POSITIONS, ReadingPositionCodec.encode(positions)).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "documents_positions"
+        const val KEY_POSITIONS = "positions_v1"
     }
 }
 

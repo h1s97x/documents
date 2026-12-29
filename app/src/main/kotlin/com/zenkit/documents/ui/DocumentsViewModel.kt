@@ -19,6 +19,9 @@ import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.PdfSearch
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.domain.ReaderSettings
+import com.zenkit.documents.domain.ReadingPosition
+import com.zenkit.documents.domain.ReadingPositionList
+import com.zenkit.documents.domain.ReadingPositionStore
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentList
 import com.zenkit.documents.domain.RecentStore
@@ -115,6 +118,8 @@ data class DocumentsUiState(
     val recentDocs: List<RecentDocument> = emptyList(),
     val route: Route = Route.Home,
     val reader: ReaderState? = null,
+    /** 打开阅读器时读取到的上次阅读位置，用于恢复 PDF 页码或文本滚动偏移。 */
+    val resumePosition: ReadingPosition? = null,
     val pdfSearch: PdfSearchState? = null,
     val settingsOpen: Boolean = false,
     val infoEntry: DocumentEntry? = null,
@@ -129,6 +134,7 @@ class DocumentsViewModel(
     private val repository: DocumentRepository,
     private val recentStore: RecentStore,
     private val settingsStore: SettingsStore,
+    private val positionStore: ReadingPositionStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     scope: CoroutineScope? = null,
     private val now: () -> Long = { System.currentTimeMillis() },
@@ -148,6 +154,9 @@ class DocumentsViewModel(
     /** 最近一次提取的 PDF 页面文本缓存（仅保留一个文档，避免重复解析）。 */
     private var cachedPdfPages: Pair<String, List<String>>? = null
 
+    /** 各文档的阅读位置（最近使用在前），落盘由 [positionStore] 负责。 */
+    private var positions: List<ReadingPosition> = emptyList()
+
     init {
         val settings = settingsStore.load()
         _state.update { s ->
@@ -159,6 +168,7 @@ class DocumentsViewModel(
                 filter = settings.filter,
             )
         }
+        positions = positionStore.load()
         val storedRecents = recentStore.load()
         _state.update { it.copy(recents = storedRecents) }
         refreshRecentDocs()
@@ -291,6 +301,7 @@ class DocumentsViewModel(
         }
         val updated = RecentList.record(_state.value.recents, entry.path, now())
         recentStore.save(updated)
+        val resume = ReadingPositionList.find(positions, entry.path)
         if (entry.kind == DocumentKind.PDF) {
             readerJob?.cancel()
             searchJob?.cancel()
@@ -299,12 +310,20 @@ class DocumentsViewModel(
                     recents = updated,
                     route = Route.PdfReader(entry.path),
                     reader = null,
+                    resumePosition = resume,
                     pdfSearch = PdfSearchState(path = entry.path),
                 )
             }
         } else {
             searchJob?.cancel()
-            _state.update { it.copy(recents = updated, route = Route.Reader(entry.path), pdfSearch = null) }
+            _state.update {
+                it.copy(
+                    recents = updated,
+                    route = Route.Reader(entry.path),
+                    resumePosition = resume,
+                    pdfSearch = null,
+                )
+            }
             loadReader(entry)
         }
         refreshRecentDocs()
@@ -319,7 +338,38 @@ class DocumentsViewModel(
         if (_state.value.route == Route.Home) return
         readerJob?.cancel()
         searchJob?.cancel()
-        _state.update { it.copy(route = Route.Home, reader = null, pdfSearch = null) }
+        _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null) }
+    }
+
+    // ---------- 阅读位置记忆 ----------
+
+    /** PDF 翻页停稳后记录当前页码（从 0 开始），下次打开直接从该页继续。 */
+    fun onPdfPageChanged(path: String, page: Int) {
+        if (path.isEmpty()) return
+        savePosition(ReadingPosition(path = path, page = page, scroll = 0))
+    }
+
+    /** 文本类阅读器滚动停稳后记录滚动偏移，下次打开恢复到该位置。 */
+    fun onTextScroll(path: String, scroll: Int) {
+        if (path.isEmpty()) return
+        savePosition(ReadingPosition(path = path, page = 0, scroll = scroll))
+    }
+
+    private fun savePosition(position: ReadingPosition) {
+        val updated = ReadingPositionList.record(positions, position)
+        if (updated != positions) {
+            positions = updated
+            positionStore.save(updated)
+        }
+        // 同步当前路由的恢复位置，配置变更（如旋转）重建界面时仍从最新位置继续
+        val currentPath = (_state.value.route as? Route.PdfReader)?.path
+            ?: (_state.value.route as? Route.Reader)?.path
+        if (currentPath == position.path) {
+            val latest = ReadingPositionList.find(updated, position.path)
+            if (latest != _state.value.resumePosition) {
+                _state.update { it.copy(resumePosition = latest) }
+            }
+        }
     }
 
     // ---------- PDF 页面搜索 ----------
@@ -553,6 +603,7 @@ class DocumentsViewModel(
                     repository = container.repository,
                     recentStore = container.recentStore,
                     settingsStore = container.settingsStore,
+                    positionStore = container.positionStore,
                 )
             }
         }
