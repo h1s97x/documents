@@ -213,7 +213,7 @@ fun DocumentInfoSheet(
                 Text(
                     text = "复制文件路径",
                     style = MaterialTheme.typography.labelLarge,
-                    color = palette.onAccentSoft,
+                    color = palette.accentText,
                     maxLines = 1,
                 )
             }

@@ -15,7 +15,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zenkit.common.designsystem.ZenKitColors
 import com.zenkit.common.designsystem.ZenKitTheme
 import com.zenkit.documents.domain.DocumentKind
 
@@ -38,6 +37,8 @@ data class DocumentsPalette(
     val text: Color,
     val muted: Color,
     val accent: Color,
+    /** 用作文字 / 图标前景时的强调色，浅色下比 accent 更深以满足对比度 */
+    val accentText: Color,
     /** 品牌渐变终止色 */
     val accentDeep: Color,
     val onAccent: Color,
@@ -55,26 +56,29 @@ data class DocumentsPalette(
     /** 轻提示底色与文字 */
     val snackbar: Color,
     val onSnackbar: Color,
+    /** 轻提示操作按钮文字色 */
+    val snackbarAction: Color,
 ) {
     val body: Color get() = if (isDark) text.copy(alpha = 0.78f) else text.copy(alpha = 0.72f)
 }
 
 fun lightDocumentsPalette(): DocumentsPalette = DocumentsPalette(
     isDark = false,
-    background = ZenKitColors.LightBackground,
+    background = Color(0xFFF4F4F6),
     backgroundTop = Color(0xFFFFEFE0),
-    surface = ZenKitColors.LightSurface,
+    surface = Color(0xFFFFFFFF),
     surfaceAlt = Color(0xFFF0F1F4),
     surfaceHigh = Color(0xFFFFFFFF),
-    text = ZenKitColors.LightText,
-    muted = Color(0xFF8A8D93),
-    accent = ZenKitColors.Accent,
+    text = Color(0xFF17181A),
+    muted = Color(0xFF676C74),
+    accent = Color(0xFFF9831F),
+    accentText = Color(0xFFC2410C),
     accentDeep = Color(0xFFF0620A),
-    onAccent = ZenKitColors.OnAccent,
+    onAccent = Color(0xFF1F1300),
     accentSoft = Color(0xFFFFF1E3),
     accentSoftEnd = Color(0xFFFFE3C8),
-    onAccentSoft = Color(0xFFA44E00),
-    danger = Color(0xFFE5484D),
+    onAccentSoft = Color(0xFFB45309),
+    danger = Color(0xFFC4363B),
     dangerSoft = Color(0xFFFDEBE9),
     onDangerSoft = Color(0xFFB3261E),
     hairline = Color(0x12000000),
@@ -82,31 +86,34 @@ fun lightDocumentsPalette(): DocumentsPalette = DocumentsPalette(
     track = Color(0xFFEBEDF0),
     snackbar = Color(0xFF26282B),
     onSnackbar = Color(0xFFFFFFFF),
+    snackbarAction = Color(0xFFF9831F),
 )
 
 fun darkDocumentsPalette(): DocumentsPalette = DocumentsPalette(
     isDark = true,
-    background = ZenKitColors.DarkBackground,
-    backgroundTop = Color(0xFF2A2118),
-    surface = ZenKitColors.DarkSurface,
-    surfaceAlt = Color(0xFF343438),
-    surfaceHigh = Color(0xFF313135),
-    text = ZenKitColors.DarkText,
-    muted = ZenKitColors.DarkMuted,
-    accent = ZenKitColors.DarkAccent,
+    background = Color(0xFF0F1012),
+    backgroundTop = Color(0xFF221910),
+    surface = Color(0xFF1A1B1E),
+    surfaceAlt = Color(0xFF25272B),
+    surfaceHigh = Color(0xFF232529),
+    text = Color(0xFFF3F4F6),
+    muted = Color(0xFF9BA0A8),
+    accent = Color(0xFFFF9A45),
+    accentText = Color(0xFFFF9A45),
     accentDeep = Color(0xFFFF7A1F),
-    onAccent = ZenKitColors.OnAccent,
-    accentSoft = Color(0xFF3D2A1B),
-    accentSoftEnd = Color(0xFF2E1F13),
-    onAccentSoft = Color(0xFFFFB26B),
+    onAccent = Color(0xFF1F1300),
+    accentSoft = Color(0xFF3A2413),
+    accentSoftEnd = Color(0xFF2C1C0F),
+    onAccentSoft = Color(0xFFFFB77A),
     danger = Color(0xFFFF6B61),
-    dangerSoft = Color(0xFF3D2523),
+    dangerSoft = Color(0xFF3A2220),
     onDangerSoft = Color(0xFFFFA199),
     hairline = Color(0x1AFFFFFF),
     scrim = Color(0x99000000),
-    track = Color(0xFF34363B),
+    track = Color(0xFF2B2D32),
     snackbar = Color(0xFFE9EAEC),
     onSnackbar = Color(0xFF17181A),
+    snackbarAction = Color(0xFFB83C0C),
 )
 
 val LocalDocumentsPalette = staticCompositionLocalOf { lightDocumentsPalette() }

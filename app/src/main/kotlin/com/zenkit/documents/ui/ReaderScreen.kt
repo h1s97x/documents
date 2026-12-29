@@ -407,7 +407,7 @@ private fun MarkdownBlockView(
                         Text(
                             text = "•",
                             style = bodyStyle,
-                            color = palette.accent,
+                            color = palette.accentText,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(16.dp),
                         )
@@ -544,7 +544,7 @@ private fun AnnotatedString.Builder.appendInline(
                         url = inline.url,
                         styles = TextLinkStyles(
                             style = SpanStyle(
-                                color = palette.accent,
+                                color = palette.accentText,
                                 textDecoration = TextDecoration.Underline,
                             ),
                         ),

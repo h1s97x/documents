@@ -168,7 +168,7 @@ fun PermissionScreen(
             Text(
                 text = "重新检查",
                 style = MaterialTheme.typography.labelLarge,
-                color = palette.accent,
+                color = palette.accentText,
                 modifier = Modifier
                     .staggeredEntrance(7)
                     .clip(DocumentsShapes.Pill)

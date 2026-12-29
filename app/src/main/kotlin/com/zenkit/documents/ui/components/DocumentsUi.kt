@@ -805,7 +805,7 @@ fun DocumentsSnackbarHost(
             shape = RoundedCornerShape(18.dp),
             containerColor = palette.snackbar,
             contentColor = palette.onSnackbar,
-            actionColor = palette.accent,
+            actionColor = palette.snackbarAction,
         )
     }
 }
