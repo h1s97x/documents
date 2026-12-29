@@ -25,6 +25,9 @@ interface DocumentRepository {
     /** .docx 文件：提取纯文本；不支持的旧格式由调用方自行判定。 */
     fun readWordDocument(path: String): TextLoadResult
 
+    /** .rtf 文件：提取正文纯文本；失败时给出原因。 */
+    fun readRtfDocument(path: String): TextLoadResult
+
     /** PDF 每页文本（供页内搜索）；加密、扫描件或无法解析时返回空列表。 */
     fun readPdfTextPages(path: String): List<String>
 

@@ -9,6 +9,7 @@ import com.zenkit.documents.domain.DocxFormatException
 import com.zenkit.documents.domain.DocxTextExtractor
 import com.zenkit.documents.domain.EncodingDetector
 import com.zenkit.documents.domain.PdfTextExtractor
+import com.zenkit.documents.domain.RtfTextExtractor
 import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.UnsupportedReason
@@ -67,6 +68,24 @@ class LocalDocumentRepository(
             }
         } catch (_: DocxFormatException) {
             TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        } catch (_: Exception) {
+            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        }
+    }
+
+    override fun readRtfDocument(path: String): TextLoadResult {
+        val file = File(path)
+        if (!file.isFile) return TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        val size = file.length()
+        if (size > maxDocxBytes) return TextLoadResult.Failure(UnsupportedReason.TOO_LARGE)
+        return try {
+            val bytes = file.inputStream().use { readUpTo(it, size.coerceAtMost(maxDocxBytes).toInt()) }
+            val extracted = RtfTextExtractor.extract(bytes)
+            TextLoadResult.Success(
+                text = extracted.text,
+                encoding = null,
+                truncated = extracted.truncated || size > bytes.size,
+            )
         } catch (_: Exception) {
             TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
         }

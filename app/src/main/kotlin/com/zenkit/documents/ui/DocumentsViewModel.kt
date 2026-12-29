@@ -539,11 +539,11 @@ class DocumentsViewModel(
             is TextLoadResult.Failure -> ReaderContent.Unsupported(result.reason)
         }
 
-        DocumentKind.WORD -> if (entry.extension == "docx") {
-            textContent(repository.readWordDocument(entry.path))
-        } else {
-            // .doc / .wps / .rtf 旧版格式不做解析，提示用户使用其他应用打开
-            ReaderContent.Unsupported(UnsupportedReason.LEGACY_DOC)
+        DocumentKind.WORD -> when (entry.extension) {
+            "docx" -> textContent(repository.readWordDocument(entry.path))
+            "rtf" -> textContent(repository.readRtfDocument(entry.path))
+            // .doc / .wps 旧版格式不做解析，提示用户使用其他应用打开
+            else -> ReaderContent.Unsupported(UnsupportedReason.LEGACY_DOC)
         }
 
         // PDF 走独立阅读器；其他格式暂不支持应用内查看

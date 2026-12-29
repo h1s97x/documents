@@ -43,9 +43,11 @@ class DocumentsViewModelTest {
         var forcedTextResult: TextLoadResult? = null
         val textEncodings = mutableListOf<TextEncoding?>()
         var wordResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        var rtfResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
         var textError: Exception? = null
         var textCalls = 0
         var wordCalls = 0
+        var rtfCalls = 0
         var pdfPages: List<String> = emptyList()
         var pdfError: Exception? = null
         var pdfCalls = 0
@@ -76,6 +78,11 @@ class DocumentsViewModelTest {
         override fun readWordDocument(path: String): TextLoadResult {
             wordCalls++
             return wordResult
+        }
+
+        override fun readRtfDocument(path: String): TextLoadResult {
+            rtfCalls++
+            return rtfResult
         }
 
         override fun readPdfTextPages(path: String): List<String> {
@@ -769,9 +776,31 @@ class DocumentsViewModelTest {
     }
 
     @Test
+    fun openRtfExtractsPlainTextViaRtfReader() {
+        val repository = FakeRepository()
+        val entry = doc("note.rtf")
+        repository.publish(listOf(entry))
+        repository.rtfResult = TextLoadResult.Success("RTF 正文\n第二段", encoding = null, truncated = true)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(entry)
+
+        val reader = vm.state.value.reader!!
+        assertEquals(DocumentKind.WORD, reader.kind)
+        val content = reader.content as ReaderContent.Text
+        assertEquals("RTF 正文\n第二段", content.text)
+        assertNull(content.encodingName)
+        assertTrue(content.truncated)
+        assertEquals(1, repository.rtfCalls)
+        assertEquals(0, repository.wordCalls)
+        assertEquals(0, repository.textCalls)
+    }
+
+    @Test
     fun openLegacyWordFormatsReportLegacyDocWithoutReading() {
         val repository = FakeRepository()
-        val legacy = listOf(doc("old.doc"), doc("w.wps"), doc("r.rtf"))
+        val legacy = listOf(doc("old.doc"), doc("w.wps"))
         repository.publish(legacy)
         val vm = newViewModel(repository = repository)
         vm.refreshAccess()
@@ -788,6 +817,7 @@ class DocumentsViewModelTest {
             vm.back()
         }
         assertEquals(0, repository.wordCalls)
+        assertEquals(0, repository.rtfCalls)
         assertEquals(0, repository.textCalls)
     }
 
