@@ -1,0 +1,43 @@
+package com.zenkit.documents.domain
+
+/** 写操作结果：成功返回落盘后的路径与文件名，失败带可展示给用户的中文原因。 */
+sealed interface FileOpResult {
+    data class Success(val path: String, val name: String) : FileOpResult
+
+    data class Failure(val message: String) : FileOpResult
+}
+
+/**
+ * 本应用新增的写操作抽象（Android 侧用 ContentResolver + File + 系统 PdfDocument 实现，
+ * JVM 单测用假实现）：导入文档、新建/保存文本、文本/Markdown 转 PDF、图片转 PDF。
+ */
+interface DocumentFiles {
+    fun appDocumentsDir(): String
+
+    fun importFromUri(uri: String): FileOpResult
+
+    fun createTextPdf(uri: String): FileOpResult
+
+    fun createImagePdf(uris: List<String>): FileOpResult
+
+    /** [path] 非空表示覆盖已有文本文件（编辑器再次保存），否则在应用文档目录下按 [name] 新建。 */
+    fun writeTextFile(path: String?, name: String, content: String): FileOpResult
+
+    fun readPlainText(path: String): String?
+}
+
+/** 未提供写实现时的兜底（JVM 测试默认构造用）。 */
+object UnsupportedDocumentFiles : DocumentFiles {
+    override fun appDocumentsDir(): String = ""
+
+    override fun importFromUri(uri: String): FileOpResult = FileOpResult.Failure("暂不支持导入")
+
+    override fun createTextPdf(uri: String): FileOpResult = FileOpResult.Failure("暂不支持转换")
+
+    override fun createImagePdf(uris: List<String>): FileOpResult = FileOpResult.Failure("暂不支持转换")
+
+    override fun writeTextFile(path: String?, name: String, content: String): FileOpResult =
+        FileOpResult.Failure("暂不支持保存")
+
+    override fun readPlainText(path: String): String? = null
+}
