@@ -34,6 +34,7 @@ class OfficeTextExtractorTest {
         assertTrue(OfficeTextExtractor.supports("XLSX"))
         assertTrue(OfficeTextExtractor.supports("pptx"))
         assertTrue(OfficeTextExtractor.supports("ods"))
+        assertTrue(OfficeTextExtractor.supports("odt"))
         assertTrue(OfficeTextExtractor.supports("odp"))
         assertTrue(OfficeTextExtractor.supports("epub"))
         assertFalse(OfficeTextExtractor.supports("xls"))
@@ -87,6 +88,15 @@ class OfficeTextExtractorTest {
         val result = extract("ods", "content.xml" to content)
 
         assertEquals("名称\t数量\n苹果  派\t3", result.text)
+    }
+
+    @Test
+    fun odtOutputsParagraphsAndHeadings() {
+        val content = """<office:document-content><office:body><office:text><text:h text:outline-level="1">标题</text:h><text:p>第一段<text:s/>文字</text:p><text:p>第二段</text:p></office:text></office:body></office:document-content>"""
+
+        val result = extract("odt", "content.xml" to content)
+
+        assertEquals("标题\n第一段 文字\n第二段", result.text)
     }
 
     @Test

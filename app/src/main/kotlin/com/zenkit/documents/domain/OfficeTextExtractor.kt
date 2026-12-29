@@ -9,10 +9,10 @@ import java.util.zip.ZipInputStream
 class OfficeFormatException(message: String) : Exception(message)
 
 /**
- * 从 xlsx / pptx（OOXML）、ods / odp（ODF）与 epub（zip + XHTML）中提取纯文本：
+ * 从 xlsx / pptx（OOXML）、ods / odt / odp（ODF）与 epub（zip + XHTML）中提取纯文本：
  * - xlsx：按工作表输出共享字符串、内联字符串与单元格值（行内制表符分隔）；
  * - pptx：按幻灯片输出段落文字（`a:t`）；
- * - ods：按表格输出单元格文字（`text:p` 等）；odp：按页面输出段落文字；
+ * - ods：按表格输出单元格文字（`text:p` 等）；odt：输出标题与段落；odp：按页面输出段落文字；
  * - epub：按 zip 条目顺序输出 XHTML / HTML 正文并按块级标签与 `<br>` 分行。
  * 不保留样式、图片、合并单元格与精确列位置。
  */
@@ -21,7 +21,7 @@ object OfficeTextExtractor {
     const val MAX_ENTRY_BYTES = 8 * 1024 * 1024
     private const val MAX_ENTRIES = 1024
 
-    val SUPPORTED_EXTENSIONS = setOf("xlsx", "pptx", "ods", "odp", "epub")
+    val SUPPORTED_EXTENSIONS = setOf("xlsx", "pptx", "ods", "odt", "odp", "epub")
 
     fun supports(extension: String): Boolean = extension.lowercase() in SUPPORTED_EXTENSIONS
 
@@ -36,7 +36,7 @@ object OfficeTextExtractor {
         return when (ext) {
             "xlsx" -> extractXlsx(entries, maxChars)
             "pptx" -> extractPptx(entries, maxChars)
-            "ods", "odp" -> extractOdf(entries, ext, maxChars)
+            "ods", "odt", "odp" -> extractOdf(entries, ext, maxChars)
             else -> extractEpub(entries, maxChars)
         }
     }
@@ -53,7 +53,7 @@ object OfficeTextExtractor {
             n.startsWith("ppt/slides/slide") && n.endsWith(".xml")
         }
 
-        "ods", "odp" -> { name -> name.equals("content.xml", ignoreCase = true) }
+        "ods", "odt", "odp" -> { name -> name.equals("content.xml", ignoreCase = true) }
 
         else -> { name ->
             val n = name.lowercase()
@@ -301,10 +301,10 @@ object OfficeTextExtractor {
         val content = entries["content.xml"] ?: throw OfficeFormatException("缺少 content.xml")
         val xml = String(content, Charsets.UTF_8)
         val sink = Sink(maxChars)
-        if (ext == "ods") {
-            appendOdsTables(xml, sink)
-        } else {
-            appendOdpPages(xml, sink)
+        when (ext) {
+            "ods" -> appendOdsTables(xml, sink)
+            "odp" -> appendOdpPages(xml, sink)
+            else -> appendOdtParagraphs(xml, sink)
         }
         return sink.render()
     }
@@ -365,6 +365,10 @@ object OfficeTextExtractor {
             }
         }
         if (emitted > 0) return
+        appendOdtParagraphs(xml, sink)
+    }
+
+    private fun appendOdtParagraphs(xml: String, sink: Sink) {
         for (para in ODF_PARAGRAPH.findAll(xml)) {
             val text = odfInlineText(para.groupValues[2]).trim()
             if (text.isNotEmpty()) {
