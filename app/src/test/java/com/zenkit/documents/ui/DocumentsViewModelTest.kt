@@ -219,6 +219,28 @@ class DocumentsViewModelTest {
     }
 
     @Test
+    fun recentOutOfIndexGetsRealFileStats() {
+        val file = java.nio.file.Files.createTempFile("documents-recent", ".txt").toFile()
+        try {
+            file.writeBytes(ByteArray(128) { 2 })
+            val repository = FakeRepository()
+            repository.publish(emptyList())
+            repository.existing += file.absolutePath
+            val recents = FakeRecentStore(listOf(RecentEntry(file.absolutePath, 9_000L)))
+            val vm = newViewModel(repository = repository, recents = recents)
+
+            vm.refreshAccess()
+
+            val entry = vm.state.value.recentDocs.single().entry
+            assertEquals(file.name, entry.name)
+            assertEquals(128L, entry.size)
+            assertTrue(entry.modifiedAt > 0L)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun rescanKeepsTruncatedFlag() {
         val repository = FakeRepository()
         repository.publish(listOf(doc("a.pdf")), truncated = true)
@@ -923,6 +945,25 @@ class DocumentsViewModelTest {
         assertEquals(0L, info?.modifiedAt)
         vm.dismissInfo()
         assertNull(vm.state.value.infoEntry)
+    }
+
+    @Test
+    fun showInfoForPathReadsFileStatsWhenNotIndexed() {
+        val file = java.nio.file.Files.createTempFile("documents-info", ".txt").toFile()
+        try {
+            file.writeBytes(ByteArray(321) { 1 })
+            val vm = newViewModel()
+
+            vm.showInfoForPath(file.absolutePath)
+
+            val info = vm.state.value.infoEntry
+            assertEquals(file.absolutePath, info?.path)
+            assertEquals(file.name, info?.name)
+            assertEquals(321L, info?.size)
+            assertTrue((info?.modifiedAt ?: 0L) > 0L)
+        } finally {
+            file.delete()
+        }
     }
 
     // ---------- 阅读位置记忆 ----------

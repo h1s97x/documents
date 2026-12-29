@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** 应用内页面路由：首页、文本 / Markdown / Word 阅读器、PDF 阅读器。 */
 sealed interface Route {
@@ -447,11 +448,18 @@ class DocumentsViewModel(
         _state.update { it.copy(infoEntry = entry) }
     }
 
-    /** 阅读器顶栏的文件信息入口：优先取扫描索引里的完整条目，索引外则按路径兜底。 */
+    /** 阅读器顶栏的文件信息入口：优先取扫描索引里的完整条目，索引外则按路径读取真实文件属性兜底。 */
     fun showInfoForPath(path: String) {
-        val entry = _state.value.documents.firstOrNull { it.path == path }
-            ?: DocumentEntry(path, DocumentPath.nameOf(path), 0L, 0L)
+        val entry = _state.value.documents.firstOrNull { it.path == path } ?: fileEntry(path)
         _state.update { it.copy(infoEntry = entry) }
+    }
+
+    /** 索引外条目按磁盘文件属性兜底；文件不存在时大小与修改时间为 0。 */
+    private fun fileEntry(path: String): DocumentEntry {
+        val file = File(path)
+        val size = if (file.isFile) file.length() else 0L
+        val modified = if (file.isFile) file.lastModified() else 0L
+        return DocumentEntry(path, DocumentPath.nameOf(path), size, modified)
     }
 
     fun dismissInfo() {
@@ -560,10 +568,7 @@ class DocumentsViewModel(
         }
         if (!s.indexReady) {
             val placeholder = s.recents.map { recent ->
-                RecentDocument(
-                    entry = DocumentEntry(recent.path, DocumentPath.nameOf(recent.path), 0L, 0L),
-                    openedAt = recent.openedAt,
-                )
+                RecentDocument(entry = fileEntry(recent.path), openedAt = recent.openedAt)
             }
             _state.update { it.copy(recentDocs = placeholder) }
             return
@@ -581,10 +586,7 @@ class DocumentsViewModel(
 
                 repository.exists(recent.path) -> {
                     keptRecents += recent
-                    docs += RecentDocument(
-                        DocumentEntry(recent.path, DocumentPath.nameOf(recent.path), 0L, 0L),
-                        recent.openedAt,
-                    )
+                    docs += RecentDocument(fileEntry(recent.path), recent.openedAt)
                 }
 
                 else -> Unit
