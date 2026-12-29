@@ -27,12 +27,17 @@ object SearchHighlighter {
                 from = index + lowerToken.length.coerceAtLeast(1)
             }
             if (!found && lowerToken.length >= 2) {
+                // 只有字符顺序全部命中（与 DocumentSearch 的子序列匹配一致）才高亮，半截命中不标
+                val matched = ArrayList<Int>(lowerToken.length)
                 var t = 0
                 for (i in lower.indices) {
                     if (t < lowerToken.length && lower[i] == lowerToken[t]) {
-                        marked[i] = true
+                        matched += i
                         t++
                     }
+                }
+                if (t == lowerToken.length) {
+                    for (index in matched) marked[index] = true
                 }
             }
         }

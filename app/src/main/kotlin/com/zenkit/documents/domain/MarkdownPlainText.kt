@@ -20,15 +20,26 @@ object MarkdownPlainText {
 
     fun toPlainText(markdown: String): String {
         val out = ArrayList<String>()
-        var inFence = false
+        var fenceChar = '\u0000'
+        var fenceLength = 0
         val normalized = markdown.replace("\r\n", "\n").replace('\r', '\n')
         for (raw in normalized.split('\n')) {
             val trimmed = raw.trim()
-            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-                inFence = !inFence
+            val marker = fenceMarker(trimmed)
+            if (fenceChar == '\u0000') {
+                if (marker != null) {
+                    fenceChar = marker.first
+                    fenceLength = marker.second
+                    continue
+                }
+            } else if (marker != null && marker.first == fenceChar && marker.second >= fenceLength &&
+                trimmed.substring(marker.second).isBlank()
+            ) {
+                // 只有同字符、长度不短于开头、且后面没有其他内容的围栏行才闭合代码块
+                fenceChar = '\u0000'
+                fenceLength = 0
                 continue
-            }
-            if (inFence) {
+            } else {
                 out += raw
                 continue
             }
@@ -66,5 +77,17 @@ object MarkdownPlainText {
             out += line.trimEnd()
         }
         return out.joinToString("\n").replace(Regex("\\n{3,}"), "\n\n").trim()
+    }
+
+    /** 围栏行开头的标记字符与长度（至少 3 个 ` 或 ~）；反引号围栏信息串里不能再出现反引号。 */
+    private fun fenceMarker(trimmed: String): Pair<Char, Int>? {
+        if (trimmed.length < 3) return null
+        val ch = trimmed[0]
+        if (ch != '`' && ch != '~') return null
+        var length = 0
+        while (length < trimmed.length && trimmed[length] == ch) length++
+        if (length < 3) return null
+        if (ch == '`' && trimmed.indexOf('`', length) >= 0) return null
+        return ch to length
     }
 }

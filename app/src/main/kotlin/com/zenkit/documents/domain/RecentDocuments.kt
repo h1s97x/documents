@@ -34,9 +34,10 @@ object RecentList {
         now: Long,
         limit: Int = DEFAULT_LIMIT,
     ): List<RecentEntry> {
-        if (path.isEmpty()) return existing.take(limit)
+        val safeLimit = limit.coerceAtLeast(1)
+        if (path.isEmpty()) return existing.take(safeLimit)
         val rest = existing.filterNot { it.path == path }
-        return (listOf(RecentEntry(path, now)) + rest).take(limit)
+        return (listOf(RecentEntry(path, now)) + rest).take(safeLimit)
     }
 
     /** 清理已不存在的文件。 */

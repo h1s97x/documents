@@ -58,14 +58,15 @@ object ReadingPositionList {
         position: ReadingPosition,
         limit: Int = DEFAULT_LIMIT,
     ): List<ReadingPosition> {
-        if (position.path.isEmpty()) return existing.take(limit)
+        val safeLimit = limit.coerceAtLeast(1)
+        if (position.path.isEmpty()) return existing.take(safeLimit)
         val rest = existing.filterNot { it.path == position.path }
         val normalized = ReadingPosition(
             path = position.path,
             page = position.page.coerceAtLeast(0),
             scroll = position.scroll.coerceAtLeast(0),
         )
-        if (normalized.page == 0 && normalized.scroll == 0) return rest.take(limit)
-        return (listOf(normalized) + rest).take(limit)
+        if (normalized.page == 0 && normalized.scroll == 0) return rest.take(safeLimit)
+        return (listOf(normalized) + rest).take(safeLimit)
     }
 }
