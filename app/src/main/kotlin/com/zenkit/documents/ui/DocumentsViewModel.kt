@@ -82,14 +82,19 @@ enum class HomeTab(val label: String) {
     MANAGE("管理"),
 }
 
-/** 应用内文本编辑器状态：[path] 为 null 表示新建；否则覆盖保存已有文本文件。 */
+/** 应用内文本编辑器状态：[path] 为 null 表示新建；否则覆盖保存已有文本文件。[dirty] 表示有未保存修改。 */
 data class EditorState(
     val path: String? = null,
     val title: String = DocumentNaming.UNTITLED_TEXT,
     val content: String = "",
     val saving: Boolean = false,
     val loading: Boolean = false,
-)
+    val initialTitle: String = title,
+    val initialContent: String = "",
+) {
+    val dirty: Boolean
+        get() = !loading && !saving && (title != initialTitle || content != initialContent)
+}
 
 /** 最近打开的一条文档：已与扫描索引或磁盘状态对齐后的展示数据。 */
 data class RecentDocument(
@@ -188,6 +193,8 @@ data class DocumentsUiState(
     val createdDocs: List<DocumentEntry> = emptyList(),
     val recycle: List<RecycleEntry> = emptyList(),
     val editor: EditorState? = null,
+    /** 编辑器有未保存修改时按返回，弹出「放弃修改」确认。 */
+    val discardConfirm: Boolean = false,
 )
 
 /**
@@ -411,13 +418,26 @@ class DocumentsViewModel(
     fun back() {
         val route = _state.value.route
         if (route == Route.Home) return
+        if (route == Route.Editor && _state.value.editor?.dirty == true) {
+            _state.update { it.copy(discardConfirm = true) }
+            return
+        }
         readerJob?.cancel()
         searchJob?.cancel()
         when (route) {
             Route.Search -> _state.update { derive(it.copy(route = Route.Home, query = "")) }
-            Route.Editor -> _state.update { it.copy(route = Route.Home, editor = null) }
+            Route.Editor -> _state.update { it.copy(route = Route.Home, editor = null, discardConfirm = false) }
             else -> _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null) }
         }
+    }
+
+    /** 确认放弃编辑器里未保存的修改并返回首页。 */
+    fun confirmDiscardEditor() {
+        _state.update { it.copy(discardConfirm = false, route = Route.Home, editor = null) }
+    }
+
+    fun cancelDiscardEditor() {
+        _state.update { it.copy(discardConfirm = false) }
     }
 
     // ---------- 手动切换文本编码 ----------
@@ -604,6 +624,18 @@ class DocumentsViewModel(
 
     fun openRecycleBin() {
         _state.update { it.copy(route = Route.RecycleBin) }
+        // 清理孤儿记录：文件夹已在应用外被删除 / 清除时，记录无法恢复，进入回收站时顺手移除
+        val snapshot = _state.value.recycle
+        if (snapshot.isEmpty()) return
+        workScope.launch {
+            val missing = withContext(io) {
+                snapshot.filterNot { recycleBin.exists(it) }.map { it.id }.toSet()
+            }
+            if (!isActive || missing.isEmpty()) return@launch
+            val kept = _state.value.recycle.filterNot { it.id in missing }
+            recycleStore.save(kept)
+            _state.update { s -> s.copy(recycle = s.recycle.filterNot { it.id in missing }) }
+        }
     }
 
     // ---------- 新建 / 编辑 TXT 与导入 ----------
@@ -612,6 +644,7 @@ class DocumentsViewModel(
         _state.update {
             it.copy(
                 route = Route.Editor,
+                discardConfirm = false,
                 editor = EditorState(
                     path = null,
                     title = DocumentNaming.UNTITLED_TEXT,
@@ -630,6 +663,7 @@ class DocumentsViewModel(
         _state.update {
             it.copy(
                 route = Route.Editor,
+                discardConfirm = false,
                 editor = EditorState(
                     path = entry.path,
                     title = entry.name,
@@ -647,7 +681,7 @@ class DocumentsViewModel(
                     if (text == null) {
                         s.copy(editor = null, route = Route.Home, message = "无法打开文件：${entry.name}")
                     } else {
-                        s.copy(editor = editor.copy(content = text, loading = false))
+                        s.copy(editor = editor.copy(content = text, initialContent = text, loading = false))
                     }
                 } else {
                     s
@@ -667,7 +701,7 @@ class DocumentsViewModel(
     /** 保存编辑器内容：新建则写入应用文档目录（自动补 .txt、重名加序号），已有文件直接覆盖。 */
     fun saveEditor() {
         val editor = _state.value.editor ?: return
-        if (editor.saving) return
+        if (editor.saving || editor.loading) return
         _state.update { s -> s.copy(editor = s.editor?.copy(saving = true)) }
         workScope.launch {
             val result = withContext(io) {
@@ -757,8 +791,14 @@ class DocumentsViewModel(
                 _state.update { it.copy(message = "移入回收站失败：${entry.name}") }
                 return@launch
             }
-            val updatedRecycle = RecycleList.add(_state.value.recycle, record)
+            val addResult = RecycleList.addWithOverflow(_state.value.recycle, record)
+            val updatedRecycle = addResult.entries
             recycleStore.save(updatedRecycle)
+            // 超出上限被挤出的旧回收记录，其文件一并彻底删除，避免在回收目录里留下孤儿文件
+            if (addResult.dropped.isNotEmpty()) {
+                withContext(io) { addResult.dropped.forEach { recycleBin.purge(it) } }
+                if (!isActive) return@launch
+            }
             val s0 = _state.value
             val newRecents = s0.recents.filterNot { it.path == entry.path }
             if (newRecents.size != s0.recents.size) recentStore.save(newRecents)

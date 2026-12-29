@@ -150,6 +150,8 @@ class RedesignViewModelTest {
             items.remove(entry.id)
             return true
         }
+
+        override fun exists(entry: RecycleEntry): Boolean = entry.id in items
     }
 
     private class FakeDocumentFiles(private val repo: FakeRepository, private val now: () -> Long) : DocumentFiles {
@@ -442,9 +444,14 @@ class RedesignViewModelTest {
         assertEquals(Route.Editor, vm.state.value.route)
         assertEquals("保存失败，请检查存储空间后重试", vm.state.value.message)
         assertFalse(vm.state.value.editor?.saving ?: true)
+        // 有未保存修改时按返回先弹确认，不直接丢弃
         vm.back()
+        assertEquals(Route.Editor, vm.state.value.route)
+        assertTrue(vm.state.value.discardConfirm)
+        vm.confirmDiscardEditor()
         assertEquals(Route.Home, vm.state.value.route)
         assertNull(vm.state.value.editor)
+        assertFalse(vm.state.value.discardConfirm)
     }
 
     @Test
@@ -637,5 +644,116 @@ class RedesignViewModelTest {
         // back 在首页是空操作
         vm.back()
         assertEquals(Route.Home, vm.state.value.route)
+    }
+
+    @Test
+    fun editorBackAsksConfirmationOnlyWhenDirty() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 9_000L }.apply { appDir = this@RedesignViewModelTest.appDir }
+        val path = "$appDir/notes.txt"
+        files.addDoc(path, "旧内容", 500L)
+        repo.publish(listOf(doc("notes.txt", modifiedAt = 500L, dir = "Documents/我的文档")))
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        // 新建后未输入：返回不确认直接回首页
+        vm.openNewText()
+        assertFalse(vm.state.value.editor?.dirty ?: true)
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertFalse(vm.state.value.discardConfirm)
+
+        // 改了标题或内容：返回先弹确认；取消后仍留在编辑器；确认后才丢弃
+        vm.openNewText()
+        vm.onEditorTitleChange("改名")
+        assertTrue(vm.state.value.editor?.dirty == true)
+        vm.back()
+        assertEquals(Route.Editor, vm.state.value.route)
+        assertTrue(vm.state.value.discardConfirm)
+        vm.cancelDiscardEditor()
+        assertFalse(vm.state.value.discardConfirm)
+        assertEquals(Route.Editor, vm.state.value.route)
+        assertEquals("改名", vm.state.value.editor?.title)
+        vm.onEditorTitleChange(DocumentNaming.UNTITLED_TEXT)
+        vm.onEditorContentChange("新内容")
+        vm.back()
+        assertTrue(vm.state.value.discardConfirm)
+        vm.confirmDiscardEditor()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertNull(vm.state.value.editor)
+
+        // 打开已有文件后未修改：返回直接回首页
+        val entry = repo.index.documents.first { it.name == "notes.txt" }
+        vm.openEditorFor(entry)
+        assertFalse(vm.state.value.editor?.dirty ?: true)
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+        // 改回原文后也不算未保存
+        vm.openEditorFor(entry)
+        vm.onEditorContentChange("改一下")
+        assertTrue(vm.state.value.editor?.dirty == true)
+        vm.onEditorContentChange("旧内容")
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+    }
+
+    @Test
+    fun openRecycleBinPrunesOrphanRecordsWhoseFileIsGone() {
+        val repo = FakeRepository()
+        val keep = RecycleEntry("item_1", "$root/keep.pdf", "keep.pdf", 10L, 5L)
+        val orphan = RecycleEntry("item_2", "$root/orphan.pdf", "orphan.pdf", 20L, 6L)
+        val bin = FakeRecycleBin(repo).apply { items[keep.id] = keep }
+        val store = FakeRecycleStore(listOf(orphan, keep))
+        val vm = newViewModel(repository = repo, recycleBin = bin, recycleStore = store)
+        assertEquals(listOf(orphan, keep), vm.state.value.recycle)
+
+        vm.openRecycleBin()
+        assertEquals(Route.RecycleBin, vm.state.value.route)
+        assertEquals(listOf(keep), vm.state.value.recycle)
+        assertEquals(listOf(keep), store.stored)
+    }
+
+    @Test
+    fun deleteOverLimitPurgesDroppedRecordFiles() {
+        val repo = FakeRepository()
+        val bin = FakeRecycleBin(repo)
+        val old = (0 until com.zenkit.documents.domain.RecycleList.DEFAULT_LIMIT).map { i ->
+            RecycleEntry("old_$i", "$root/old_$i.txt", "old_$i.txt", 1L, i.toLong())
+        }
+        old.forEach { bin.items[it.id] = it }
+        val store = FakeRecycleStore(old)
+        val vm = newViewModel(
+            repository = repo,
+            recycleBin = bin,
+            recycleStore = store,
+            now = { 9_999L },
+        )
+        val a = doc("a.pdf", size = 10, modifiedAt = 300, dir = "Download")
+        repo.publish(listOf(a))
+        vm.refreshAccess()
+
+        vm.deleteDocument(a)
+        val recycle = vm.state.value.recycle
+        assertEquals(com.zenkit.documents.domain.RecycleList.DEFAULT_LIMIT, recycle.size)
+        assertEquals("a.pdf", recycle.first().name)
+        assertEquals(recycle.size, store.stored.size)
+        // 最后一条旧记录被挤出并彻底删除文件
+        val dropped = old.last()
+        assertTrue(recycle.none { it.id == dropped.id })
+        assertFalse(bin.exists(dropped))
+    }
+
+    @Test
+    fun editorStateDirtySemantics() {
+        val fresh = EditorState()
+        assertFalse(fresh.dirty)
+        assertTrue(fresh.copy(title = "改名").dirty)
+        assertTrue(fresh.copy(content = "内容").dirty)
+        assertFalse(fresh.copy(saving = true, content = "内容").dirty)
+        assertFalse(fresh.copy(loading = true, content = "内容").dirty)
+        assertFalse(fresh.copy(content = "原文", initialContent = "原文").dirty)
+        val existing = EditorState(path = "/root/a.txt", title = "a.txt", content = "原文", initialTitle = "a.txt", initialContent = "原文")
+        assertFalse(existing.dirty)
+        assertTrue(existing.copy(content = "改过").dirty)
     }
 }

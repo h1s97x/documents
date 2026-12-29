@@ -1,7 +1,9 @@
 package com.zenkit.documents.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,9 +27,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.DocumentsBackdrop
 import com.zenkit.documents.ui.components.HeaderIconButton
+import com.zenkit.documents.ui.components.SecondaryPillButton
 import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
@@ -174,6 +180,59 @@ fun TextEditorScreen(
                             enabled = !editor.saving,
                         )
                     }
+                }
+            }
+        }
+    }
+    if (state.discardConfirm) {
+        DiscardChangesDialog(
+            onKeepEditing = viewModel::cancelDiscardEditor,
+            onDiscard = viewModel::confirmDiscardEditor,
+        )
+    }
+}
+
+/** 编辑器有未保存修改时按返回的确认弹窗，避免误触丢失内容。 */
+@Composable
+private fun DiscardChangesDialog(
+    onKeepEditing: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    Dialog(onDismissRequest = onKeepEditing) {
+        Surface(
+            shape = DocumentsShapes.Panel,
+            color = palette.surface,
+            border = BorderStroke(1.dp, palette.hairline),
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "放弃未保存的修改？",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.text,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "当前编辑的内容还没有保存，返回后这些修改会丢失。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SecondaryPillButton(
+                        text = "继续编辑",
+                        onClick = onKeepEditing,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AccentPillButton(
+                        text = "放弃",
+                        onClick = onDiscard,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
