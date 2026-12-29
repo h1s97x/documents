@@ -226,17 +226,50 @@ class RecycleBinDomainTest {
     }
 
     @Test
-    fun `codec skips malformed lines`() {
+    fun `codec skips malformed lines and unsafe ids`() {
         val valid = entry("ok", "/root/ok.txt", 5L)
+        val encoded = RecycleCodec.encode(listOf(valid))
+        val validPath = encoded.substringAfterLast('\t')
         val text = listOf(
             "bad-line",
-            "id\tnotnum\t10\tL3Jvb3Qvb2sudHh0",
-            "id\t10\tnotnum\tL3Jvb3Qvb2sudHh0",
+            "id\tnotnum\t10\t$validPath",
+            "id\t10\tnotnum\t$validPath",
             "id\t10\t10\t***",
-            "\t10\t10\tL3Jvb3Qvb2sudHh0",
-            RecycleCodec.encode(listOf(valid)),
+            "\t10\t10\t$validPath",
+            "../escape\t10\t10\t$validPath",
+            "a/b\t10\t10\t$validPath",
+            ".hidden\t10\t10\t$validPath",
+            "..\t10\t10\t$validPath",
+            encoded,
         ).joinToString("\n")
         assertEquals(listOf(valid), RecycleCodec.decode(text))
+        assertTrue(RecycleCodec.isSafeId("item_100"))
+        assertFalse(RecycleCodec.isSafeId(""))
+        assertFalse(RecycleCodec.isSafeId(".."))
+        assertFalse(RecycleCodec.isSafeId(".dot"))
+        assertFalse(RecycleCodec.isSafeId("a/b"))
+        assertFalse(RecycleCodec.isSafeId("a\\b"))
+        assertFalse(RecycleCodec.isSafeId("a..b"))
+    }
+
+    @Test
+    fun `addWithOverflow reports dropped entries and prune removes orphans`() {
+        val a = entry("a", "/root/a.txt")
+        val b = entry("b", "/root/b.txt")
+        val c = entry("c", "/root/c.txt")
+        val result = RecycleList.addWithOverflow(listOf(b, a), c, limit = 2)
+        assertEquals(listOf(c, b), result.entries)
+        assertEquals(listOf(a), result.dropped)
+        assertTrue(RecycleList.addWithOverflow(emptyList(), a, limit = 1).dropped.isEmpty())
+        // 重复 id 更新不会挤出其他记录
+        val updated = RecycleList.addWithOverflow(listOf(b, a), a.copy(size = 9), limit = 2)
+        assertEquals(listOf(a.copy(size = 9), b), updated.entries)
+        assertTrue(updated.dropped.isEmpty())
+        // limit 至少为 1
+        assertEquals(listOf(c), RecycleList.addWithOverflow(listOf(b, a), c, limit = 0).entries)
+
+        assertEquals(listOf(a, c), RecycleList.prune(listOf(a, b, c)) { it.id != "b" })
+        assertTrue(RecycleList.prune(emptyList()) { true }.isEmpty())
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.RecycleBin
+import com.zenkit.documents.domain.RecycleCodec
 import com.zenkit.documents.domain.RecycleEntry
 import java.io.File
 
@@ -39,7 +40,7 @@ class LocalRecycleBin(root: String) : RecycleBin {
     }
 
     override fun restore(entry: RecycleEntry): String? {
-        val stored = File(recycleDir, entry.id)
+        val stored = storedFile(entry.id) ?: return null
         if (!stored.isFile) return null
         return try {
             val original = File(entry.originalPath)
@@ -60,12 +61,24 @@ class LocalRecycleBin(root: String) : RecycleBin {
 
     override fun purge(entry: RecycleEntry): Boolean {
         return try {
-            val stored = File(recycleDir, entry.id)
+            val stored = storedFile(entry.id) ?: return false
             !stored.exists() || stored.delete()
         } catch (_: Exception) {
             false
         }
     }
+
+    override fun exists(entry: RecycleEntry): Boolean {
+        return try {
+            storedFile(entry.id)?.isFile == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** 回收目录下对应记录的文件；id 含路径分隔符等非法内容时返回 null，防止越出回收目录。 */
+    private fun storedFile(id: String): File? =
+        if (RecycleCodec.isSafeId(id)) File(recycleDir, id) else null
 
     private fun moveFile(source: File, target: File): Boolean {
         if (source.renameTo(target)) return true
