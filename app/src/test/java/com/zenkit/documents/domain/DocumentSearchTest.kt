@@ -31,4 +31,30 @@ class DocumentSearchTest {
         assertEquals(docs, DocumentSearch.filter(docs, " "))
         assertTrue(DocumentSearch.filter(docs, "不存在").isEmpty())
     }
+
+    @Test
+    fun fuzzyMatchesSubsequenceCharactersInOrder() {
+        // 关键词字符按顺序出现在文件名中即命中（忽略大小写与分隔符）
+        assertTrue(DocumentSearch.matches("2026-Annual-Report.pdf", "ar"))
+        assertTrue(DocumentSearch.matches("ProjectPlan_2026.docx", "pp26"))
+        // 顺序相反不命中
+        assertFalse(DocumentSearch.matches("ProjectPlan_2026.docx", "62"))
+        // 只匹配文件名中真实出现的字符，不做拼音
+        assertFalse(DocumentSearch.matches("周报.pdf", "zb"))
+        // 多关键词时子串与模糊可混用
+        assertTrue(DocumentSearch.matches("2026年周报.pdf", "周报 26"))
+    }
+
+    @Test
+    fun filterSupportsFuzzySubsequence() {
+        val docs = listOf(doc("ProjectPlan.docx"), doc("plan.md"), doc("report.pdf"), doc("合同.pdf"))
+        assertEquals(
+            listOf("ProjectPlan.docx", "plan.md"),
+            DocumentSearch.filter(docs, "pln").map { it.name },
+        )
+        assertEquals(
+            listOf("ProjectPlan.docx"),
+            DocumentSearch.filter(docs, "ppln").map { it.name },
+        )
+    }
 }

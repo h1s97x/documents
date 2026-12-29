@@ -7,20 +7,35 @@ object DocumentSearch {
     fun tokens(query: String): List<String> =
         query.trim().lowercase().split(whitespace).filter { it.isNotEmpty() }
 
-    /** 多关键词（空格分隔）全部命中文件名即匹配，忽略大小写。 */
+    /**
+     * 多关键词（空格分隔）全部命中文件名即匹配，忽略大小写。
+     * 每个关键词先按子串匹配，未命中时退化为模糊子序列匹配（关键词字符按顺序出现在文件名中）。
+     */
     fun matches(name: String, query: String): Boolean {
         val tokens = tokens(query)
         if (tokens.isEmpty()) return true
-        val lower = name.lowercase()
-        return tokens.all { lower.contains(it) }
+        return matchesAll(name.lowercase(), tokens)
     }
 
     fun filter(docs: List<DocumentEntry>, query: String): List<DocumentEntry> {
         val tokens = tokens(query)
         if (tokens.isEmpty()) return docs
-        return docs.filter { doc ->
-            val lower = doc.name.lowercase()
-            tokens.all { lower.contains(it) }
+        return docs.filter { doc -> matchesAll(doc.name.lowercase(), tokens) }
+    }
+
+    private fun matchesAll(lowerName: String, tokens: List<String>): Boolean =
+        tokens.all { lowerName.contains(it) || isSubsequence(it, lowerName) }
+
+    /** 关键词字符在文件名中按顺序出现即命中；单字符等价于子串匹配，直接跳过。 */
+    private fun isSubsequence(needle: String, haystack: String): Boolean {
+        if (needle.length < 2) return false
+        var i = 0
+        for (ch in haystack) {
+            if (ch == needle[i]) {
+                i++
+                if (i == needle.length) return true
+            }
         }
+        return false
     }
 }
