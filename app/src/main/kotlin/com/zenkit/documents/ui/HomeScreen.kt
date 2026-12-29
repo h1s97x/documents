@@ -1,5 +1,10 @@
 package com.zenkit.documents.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -126,7 +131,11 @@ fun HomeScreen(
 
                 if (showRecents) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "recents") {
-                        Column(modifier = Modifier.padding(top = 4.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .staggeredEntrance(2, stepMillis = 0),
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -156,6 +165,7 @@ fun HomeScreen(
                                         item = item,
                                         now = now,
                                         onClick = { viewModel.openRecent(item) },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                             }
@@ -165,7 +175,9 @@ fun HomeScreen(
 
                 item(span = { GridItemSpan(maxLineSpan) }, key = "filters") {
                     LazyRow(
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .staggeredEntrance(3, stepMillis = 0),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(horizontal = 1.dp),
                     ) {
@@ -191,7 +203,10 @@ fun HomeScreen(
                 when {
                     !state.indexReady && state.scanning -> {
                         item(span = { GridItemSpan(maxLineSpan) }, key = "loading") {
-                            DocumentsLoading(text = "正在扫描本机文档…")
+                            DocumentsLoading(
+                                text = "正在扫描本机文档…",
+                                viewMode = state.viewMode,
+                            )
                         }
                     }
 
@@ -223,10 +238,12 @@ fun HomeScreen(
                                 GridItemSpan(if (state.viewMode == ViewMode.LIST) maxLineSpan else 1)
                             },
                         ) { index, entry ->
-                            val itemModifier = Modifier.staggeredEntrance(
-                                index = (index % 10),
-                                stepMillis = 22,
-                            )
+                            val itemModifier = Modifier
+                                .animateItem()
+                                .staggeredEntrance(
+                                    index = (index % 10),
+                                    stepMillis = 22,
+                                )
                             if (state.viewMode == ViewMode.LIST) {
                                 DocumentRow(
                                     entry = entry,
@@ -277,17 +294,24 @@ private fun ListMetaBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .staggeredEntrance(4, stepMillis = 0)
             .padding(start = 4.dp, end = 0.dp, top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = palette.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            AnimatedContent(
+                targetState = title,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "metaTitle",
+            ) { text ->
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (note != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(

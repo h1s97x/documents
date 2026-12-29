@@ -1,6 +1,12 @@
 package com.zenkit.documents.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -238,7 +244,11 @@ private fun PdfSearchPanel(
     val hits = pdfSearch?.hits.orEmpty()
     val noTextLayer = pdfSearch?.noTextLayer == true
     val queryText = pdfSearch?.query?.trim().orEmpty()
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(tween(200)),
+    ) {
         SearchField(
             value = pdfSearch?.query.orEmpty(),
             onValueChange = onQueryChange,
@@ -408,12 +418,18 @@ private fun PagePill(
         border = BorderStroke(1.dp, palette.hairline),
         shadowElevation = 4.dp,
     ) {
-        Text(
-            text = "$current / $total",
-            style = MaterialTheme.typography.labelMedium,
-            color = palette.text,
-            maxLines = 1,
+        AnimatedContent(
+            targetState = "$current / $total",
+            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+            label = "pagePill",
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-        )
+        ) { label ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.text,
+                maxLines = 1,
+            )
+        }
     }
 }

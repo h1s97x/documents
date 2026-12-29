@@ -202,30 +202,100 @@ fun DocumentBadge(
     }
 }
 
+/**
+ * 加载态：顶部小字说明 + 骨架屏占位（列表 / 网格两种形态），扫光提示正在加载，
+ * 避免整页只有转圈带来的空白感。
+ */
 @Composable
 fun DocumentsLoading(
     text: String,
     modifier: Modifier = Modifier,
+    viewMode: ViewMode = ViewMode.LIST,
+    skeletonCount: Int = 4,
 ) {
     val palette = LocalDocumentsPalette.current
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 48.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(vertical = 12.dp),
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(30.dp),
-            color = palette.accent,
-            strokeWidth = 3.dp,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.muted,
-            textAlign = TextAlign.Center,
-        )
+        Row(
+            modifier = Modifier.padding(start = 4.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = palette.accent,
+                strokeWidth = 2.dp,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (viewMode == ViewMode.LIST) {
+                repeat(skeletonCount) { index ->
+                    SkeletonRow(modifier = Modifier.staggeredEntrance(index, stepMillis = 40))
+                }
+            } else {
+                repeat((skeletonCount + 1) / 2) { rowIndex ->
+                    Row(
+                        modifier = Modifier.staggeredEntrance(rowIndex, stepMillis = 40),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        repeat(2) {
+                            SkeletonCard(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkeletonRow(modifier: Modifier = Modifier) {
+    val palette = LocalDocumentsPalette.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(DocumentsShapes.Row)
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, DocumentsShapes.Row)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SkeletonBlock(modifier = Modifier.size(46.dp), shape = DocumentsShapes.Badge)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            SkeletonBlock(modifier = Modifier.fillMaxWidth(0.62f).height(13.dp))
+            Spacer(Modifier.height(8.dp))
+            SkeletonBlock(modifier = Modifier.fillMaxWidth(0.4f).height(10.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        SkeletonBlock(modifier = Modifier.size(34.dp), shape = CircleShape)
+    }
+}
+
+@Composable
+private fun SkeletonCard(modifier: Modifier = Modifier) {
+    val palette = LocalDocumentsPalette.current
+    Column(
+        modifier = modifier
+            .clip(DocumentsShapes.Row)
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, DocumentsShapes.Row)
+            .padding(horizontal = 13.dp, vertical = 13.dp),
+    ) {
+        SkeletonBlock(modifier = Modifier.size(42.dp), shape = DocumentsShapes.Badge)
+        Spacer(Modifier.height(10.dp))
+        SkeletonBlock(modifier = Modifier.fillMaxWidth(0.8f).height(13.dp))
+        Spacer(Modifier.height(8.dp))
+        SkeletonBlock(modifier = Modifier.fillMaxWidth(0.5f).height(10.dp))
     }
 }
 
@@ -240,6 +310,7 @@ fun EmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .staggeredEntrance(0)
             .padding(horizontal = 32.dp, vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

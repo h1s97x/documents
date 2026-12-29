@@ -118,7 +118,9 @@ fun ReaderScreen(
                     reader == null -> Unit
                     reader.loading || content == null -> DocumentsLoading(
                         text = "正在读取文档…",
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 16.dp),
                     )
 
                     content is ReaderContent.Unsupported -> UnsupportedView(
