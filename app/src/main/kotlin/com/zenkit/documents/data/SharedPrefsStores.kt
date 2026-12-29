@@ -10,6 +10,9 @@ import com.zenkit.documents.domain.ReadingPositionStore
 import com.zenkit.documents.domain.RecentCodec
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentStore
+import com.zenkit.documents.domain.RecycleCodec
+import com.zenkit.documents.domain.RecycleEntry
+import com.zenkit.documents.domain.RecycleStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.ThemeMode
@@ -43,6 +46,21 @@ class SharedPrefsReadingPositionStore(context: Context) : ReadingPositionStore {
     private companion object {
         const val PREFS_NAME = "documents_positions"
         const val KEY_POSITIONS = "positions_v1"
+    }
+}
+
+class SharedPrefsRecycleStore(context: Context) : RecycleStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): List<RecycleEntry> = RecycleCodec.decode(prefs.getString(KEY_RECYCLE, "").orEmpty())
+
+    override fun save(entries: List<RecycleEntry>) {
+        prefs.edit().putString(KEY_RECYCLE, RecycleCodec.encode(entries)).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "documents_recycle"
+        const val KEY_RECYCLE = "recycle_v1"
     }
 }
 
