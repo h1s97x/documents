@@ -21,6 +21,8 @@ import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.TypeCategory
 import com.zenkit.documents.domain.UnsupportedReason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.test.Test
@@ -28,8 +30,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 
 class RedesignViewModelTest {
 

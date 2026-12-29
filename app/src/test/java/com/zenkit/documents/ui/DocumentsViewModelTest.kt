@@ -20,14 +20,14 @@ import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
 import com.zenkit.documents.domain.UnsupportedReason
 import com.zenkit.documents.domain.ViewMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 
 class DocumentsViewModelTest {
 
@@ -39,6 +39,7 @@ class DocumentsViewModelTest {
         var scanCalls = 0
         val existing = mutableSetOf<String>()
         var textResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+
         /** 指定编码时的返回结果；为 null 时回退到 textResult */
         var forcedTextResult: TextLoadResult? = null
         val textEncodings = mutableListOf<TextEncoding?>()

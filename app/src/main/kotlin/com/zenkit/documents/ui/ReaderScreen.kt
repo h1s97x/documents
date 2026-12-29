@@ -467,14 +467,18 @@ private fun UnsupportedView(
     modifier: Modifier = Modifier,
 ) {
     val (title, description) = when {
-        kind == DocumentKind.OTHER && reason == UnsupportedReason.UNSUPPORTED_FORMAT -> "暂不支持预览此格式" to
-            "此类格式暂不支持应用内查看，可返回首页查看文件信息，或使用其他应用打开。"
-        reason == UnsupportedReason.LEGACY_DOC -> "旧版 Office 文档暂不支持预览" to
-            "可将文件另存为 .docx / .rtf / .xlsx / .pptx 后再查看，或使用其他应用打开。"
-        reason == UnsupportedReason.TOO_LARGE -> "文件过大，暂不支持预览" to
-            "为保持流畅，应用内只读取有限大小的文档。可使用其他应用打开该文件。"
-        else -> "无法读取该文档" to
-            "文件可能已损坏、被移动，或内容无法识别。可返回首页刷新后重试。"
+        kind == DocumentKind.OTHER && reason == UnsupportedReason.UNSUPPORTED_FORMAT ->
+            "暂不支持预览此格式" to
+                "此类格式暂不支持应用内查看，可返回首页查看文件信息，或使用其他应用打开。"
+        reason == UnsupportedReason.LEGACY_DOC ->
+            "旧版 Office 文档暂不支持预览" to
+                "可将文件另存为 .docx / .rtf / .xlsx / .pptx 后再查看，或使用其他应用打开。"
+        reason == UnsupportedReason.TOO_LARGE ->
+            "文件过大，暂不支持预览" to
+                "为保持流畅，应用内只读取有限大小的文档。可使用其他应用打开该文件。"
+        else ->
+            "无法读取该文档" to
+                "文件可能已损坏、被移动，或内容无法识别。可返回首页刷新后重试。"
     }
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         EmptyState(

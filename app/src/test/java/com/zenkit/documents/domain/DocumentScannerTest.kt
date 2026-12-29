@@ -9,9 +9,7 @@ import kotlin.test.assertTrue
 private class FakeDocumentFileSystem(
     private val dirs: Map<String, List<FileNode>>,
 ) : DocumentFileSystem {
-    override fun list(dir: String): List<FileNode> {
-        return dirs[dir] ?: throw IllegalStateException("无法读取 $dir")
-    }
+    override fun list(dir: String): List<FileNode> = dirs[dir] ?: throw IllegalStateException("无法读取 $dir")
 }
 
 class DocumentScannerTest {

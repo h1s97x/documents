@@ -95,9 +95,9 @@ import com.zenkit.documents.ui.components.SecondaryPillButton
 import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
-import java.io.File
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * PDF 阅读器：用系统 PdfRenderer（经 [PdfSession] 串行渲染）在横向分页里逐页查看位图，

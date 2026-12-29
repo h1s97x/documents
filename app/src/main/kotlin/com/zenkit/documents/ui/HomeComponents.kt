@@ -52,9 +52,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.documents.domain.DateGroup
 import com.zenkit.documents.domain.DocSizeFormat
 import com.zenkit.documents.domain.DocTimeFormat
-import com.zenkit.documents.domain.DateGroup
 import com.zenkit.documents.domain.DocumentDateGroups
 import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.DocumentKind
@@ -64,7 +64,6 @@ import com.zenkit.documents.domain.TypeCategory
 import com.zenkit.documents.ui.components.DocIcon
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.HeaderIconButton
-import com.zenkit.documents.ui.components.ThinDivider
 import com.zenkit.documents.ui.components.iconKind
 import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsShapes
@@ -828,4 +827,3 @@ fun LocalOnlyNote(modifier: Modifier = Modifier) {
         )
     }
 }
-

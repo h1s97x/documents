@@ -21,12 +21,13 @@ import com.zenkit.documents.domain.DocumentSorter
 import com.zenkit.documents.domain.DocumentSourceGroups
 import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.InMemoryRecycleStore
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.OfficeTextExtractor
 import com.zenkit.documents.domain.PdfSearch
-import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.PdfSearchHit
+import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
 import com.zenkit.documents.domain.ReadingPositionList
@@ -48,7 +49,6 @@ import com.zenkit.documents.domain.TypeCategory
 import com.zenkit.documents.domain.UnsupportedDocumentFiles
 import com.zenkit.documents.domain.UnsupportedReason
 import com.zenkit.documents.domain.UnsupportedRecycleBin
-import com.zenkit.documents.domain.InMemoryRecycleStore
 import com.zenkit.documents.domain.ViewMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope

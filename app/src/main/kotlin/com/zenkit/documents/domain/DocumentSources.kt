@@ -99,9 +99,11 @@ object DocumentSourceGroups {
         val fixedKeys = fixedOrder.filter { it in buckets }
         val otherKeys = buckets.keys
             .filter { it !in fixedOrder }
-            .sortedWith(compareBy<String> { key ->
-                if (key.startsWith("${DocumentSourceClassifier.KEY_OTHER}:")) 1 else 0
-            }.thenBy { labels.getValue(it).lowercase() })
+            .sortedWith(
+                compareBy<String> { key ->
+                    if (key.startsWith("${DocumentSourceClassifier.KEY_OTHER}:")) 1 else 0
+                }.thenBy { labels.getValue(it).lowercase() },
+            )
         return (fixedKeys + otherKeys).map { key ->
             SourceGroup(key = key, label = labels.getValue(key), documents = buckets.getValue(key))
         }

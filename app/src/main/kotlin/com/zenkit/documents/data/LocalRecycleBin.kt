@@ -68,12 +68,10 @@ class LocalRecycleBin(root: String) : RecycleBin {
         }
     }
 
-    override fun exists(entry: RecycleEntry): Boolean {
-        return try {
-            storedFile(entry.id)?.isFile == true
-        } catch (_: Exception) {
-            false
-        }
+    override fun exists(entry: RecycleEntry): Boolean = try {
+        storedFile(entry.id)?.isFile == true
+    } catch (_: Exception) {
+        false
     }
 
     /** 回收目录下对应记录的文件；id 含路径分隔符等非法内容时返回 null，防止越出回收目录。 */

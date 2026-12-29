@@ -61,24 +61,22 @@ object OfficeTextExtractor {
         }
     }
 
-    private fun readEntries(input: InputStream, wanted: (String) -> Boolean): Map<String, ByteArray>? {
-        return try {
-            val result = LinkedHashMap<String, ByteArray>()
-            ZipInputStream(BufferedInputStream(input)).use { zip ->
-                var count = 0
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    count++
-                    if (count > MAX_ENTRIES) break
-                    if (entry.isDirectory || !wanted(entry.name)) continue
-                    val data = readLimited(zip, MAX_ENTRY_BYTES) ?: continue
-                    result[entry.name.lowercase()] = data
-                }
+    private fun readEntries(input: InputStream, wanted: (String) -> Boolean): Map<String, ByteArray>? = try {
+        val result = LinkedHashMap<String, ByteArray>()
+        ZipInputStream(BufferedInputStream(input)).use { zip ->
+            var count = 0
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                count++
+                if (count > MAX_ENTRIES) break
+                if (entry.isDirectory || !wanted(entry.name)) continue
+                val data = readLimited(zip, MAX_ENTRY_BYTES) ?: continue
+                result[entry.name.lowercase()] = data
             }
-            result
-        } catch (_: Exception) {
-            null
         }
+        result
+    } catch (_: Exception) {
+        null
     }
 
     private fun readLimited(input: InputStream, limit: Int): ByteArray? {

@@ -12,7 +12,8 @@ enum class TypeCategory(val label: String) {
     PPT("PPT"),
     PDF("PDF"),
     TXT("TXT"),
-    OTHER("其他");
+    OTHER("其他"),
+    ;
 
     companion object {
         fun ofExtension(extension: String): TypeCategory = when (extension.lowercase()) {

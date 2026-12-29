@@ -134,23 +134,21 @@ data class KindTone(
     val foreground: Color,
 )
 
-fun kindTone(kind: DocumentKind, palette: DocumentsPalette): KindTone {
-    return if (palette.isDark) {
-        when (kind) {
-            DocumentKind.PDF -> KindTone(Color(0xFF3E2220), Color(0xFFFF8A7A))
-            DocumentKind.WORD -> KindTone(Color(0xFF1E3147), Color(0xFF7BB8FF))
-            DocumentKind.TEXT -> KindTone(Color(0xFF2E3138), Color(0xFFB4BAC6))
-            DocumentKind.MARKDOWN -> KindTone(Color(0xFF2B2547), Color(0xFFB3A2FF))
-            DocumentKind.OTHER -> KindTone(Color(0xFF1C3A2B), Color(0xFF6FD69B))
-        }
-    } else {
-        when (kind) {
-            DocumentKind.PDF -> KindTone(Color(0xFFFDE3E1), Color(0xFFC0392B))
-            DocumentKind.WORD -> KindTone(Color(0xFFDCE9FB), Color(0xFF1F5CA5))
-            DocumentKind.TEXT -> KindTone(Color(0xFFE8EAEE), Color(0xFF4B5563))
-            DocumentKind.MARKDOWN -> KindTone(Color(0xFFE7E1FB), Color(0xFF5B3FBF))
-            DocumentKind.OTHER -> KindTone(Color(0xFFE1F1E6), Color(0xFF1F7A4C))
-        }
+fun kindTone(kind: DocumentKind, palette: DocumentsPalette): KindTone = if (palette.isDark) {
+    when (kind) {
+        DocumentKind.PDF -> KindTone(Color(0xFF3E2220), Color(0xFFFF8A7A))
+        DocumentKind.WORD -> KindTone(Color(0xFF1E3147), Color(0xFF7BB8FF))
+        DocumentKind.TEXT -> KindTone(Color(0xFF2E3138), Color(0xFFB4BAC6))
+        DocumentKind.MARKDOWN -> KindTone(Color(0xFF2B2547), Color(0xFFB3A2FF))
+        DocumentKind.OTHER -> KindTone(Color(0xFF1C3A2B), Color(0xFF6FD69B))
+    }
+} else {
+    when (kind) {
+        DocumentKind.PDF -> KindTone(Color(0xFFFDE3E1), Color(0xFFC0392B))
+        DocumentKind.WORD -> KindTone(Color(0xFFDCE9FB), Color(0xFF1F5CA5))
+        DocumentKind.TEXT -> KindTone(Color(0xFFE8EAEE), Color(0xFF4B5563))
+        DocumentKind.MARKDOWN -> KindTone(Color(0xFFE7E1FB), Color(0xFF5B3FBF))
+        DocumentKind.OTHER -> KindTone(Color(0xFFE1F1E6), Color(0xFF1F7A4C))
     }
 }
 

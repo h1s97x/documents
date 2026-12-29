@@ -283,20 +283,18 @@ class LocalDocumentFiles(
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
-        return try {
-            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (index >= 0) cursor.getString(index) else null
-                    } else {
-                        null
-                    }
+    private fun queryDisplayName(uri: Uri): String? = try {
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) cursor.getString(index) else null
+                } else {
+                    null
                 }
-        } catch (_: Exception) {
-            null
-        }
+            }
+    } catch (_: Exception) {
+        null
     }
 
     private fun copyLimited(input: InputStream, output: java.io.OutputStream, limit: Long) {
