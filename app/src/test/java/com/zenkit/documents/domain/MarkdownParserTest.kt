@@ -49,16 +49,16 @@ class MarkdownParserTest {
             listOf(
                 MdBlock.BulletList(
                     listOf(
-                        listOf(text("苹果")),
-                        listOf(text("香蕉")),
-                        listOf(text("橙子")),
+                        MdListItem(listOf(text("苹果"))),
+                        MdListItem(listOf(text("香蕉"))),
+                        MdListItem(listOf(text("橙子"))),
                     ),
                 ),
                 MdBlock.OrderedList(
                     start = 3,
                     items = listOf(
-                        listOf(text("第三步")),
-                        listOf(text("第四步")),
+                        MdListItem(listOf(text("第三步"))),
+                        MdListItem(listOf(text("第四步"))),
                     ),
                 ),
             ),
@@ -187,5 +187,161 @@ class MarkdownParserTest {
     fun emptyAndBlankInputProducesNoBlocks() {
         assertTrue(MarkdownParser.parse("").isEmpty())
         assertTrue(MarkdownParser.parse("  \n\n  ").isEmpty())
+    }
+
+    @Test
+    fun parsesSetextHeadings() {
+        val blocks = MarkdownParser.parse("一级标题\n===\n\n二级标题\n---\n\n正文")
+        assertEquals(
+            listOf(
+                MdBlock.Heading(1, listOf(text("一级标题"))),
+                MdBlock.Heading(2, listOf(text("二级标题"))),
+                MdBlock.Paragraph(listOf(text("正文"))),
+            ),
+            blocks,
+        )
+    }
+
+    @Test
+    fun parsesGfmTableWithAlignmentsAndInlineStyles() {
+        val blocks = MarkdownParser.parse(
+            "| 名称 | 数量 | 说明 |\n| :--- | ---: | :---: |\n| 苹果 | 3 | **新鲜** |\n| 香蕉 | 12 |",
+        )
+        assertEquals(1, blocks.size)
+        val table = blocks.single() as MdBlock.Table
+        assertEquals(listOf(listOf(text("名称")), listOf(text("数量")), listOf(text("说明"))), table.header)
+        assertEquals(
+            listOf(MdTableAlign.LEFT, MdTableAlign.RIGHT, MdTableAlign.CENTER),
+            table.alignments,
+        )
+        assertEquals(2, table.rows.size)
+        assertEquals(listOf(text("苹果")), table.rows[0][0])
+        assertEquals(listOf(MdInline.Bold(listOf(text("新鲜")))), table.rows[0][2])
+        // 单元格不足时补空，列数与表头一致
+        assertEquals(3, table.rows[1].size)
+        assertEquals(emptyList(), table.rows[1][2])
+    }
+
+    @Test
+    fun tableSupportsEscapedPipesAndEndsAtBlankLine() {
+        val blocks = MarkdownParser.parse("| 表达式 | 结果 |\n| --- | --- |\n| a \\| b | ok |\n\n后续段落")
+        val table = blocks[0] as MdBlock.Table
+        assertEquals(listOf(text("a | b")), table.rows.single()[0])
+        assertEquals(MdBlock.Paragraph(listOf(text("后续段落"))), blocks[1])
+    }
+
+    @Test
+    fun parsesTaskListCheckboxes() {
+        val blocks = MarkdownParser.parse("- [ ] 待办\n- [x] 已完成\n- [X] 大写勾选\n- 普通项")
+        assertEquals(
+            listOf(
+                MdBlock.BulletList(
+                    listOf(
+                        MdListItem(listOf(text("待办")), checked = false),
+                        MdListItem(listOf(text("已完成")), checked = true),
+                        MdListItem(listOf(text("大写勾选")), checked = true),
+                        MdListItem(listOf(text("普通项")), checked = null),
+                    ),
+                ),
+            ),
+            blocks,
+        )
+    }
+
+    @Test
+    fun parsesNestedAndMixedLists() {
+        val blocks = MarkdownParser.parse(
+            "- 父项\n  - 子项 A\n  - 子项 B\n- 第二项\n  1. 有序子项\n  2. 另一个子项",
+        )
+        val list = blocks.single() as MdBlock.BulletList
+        assertEquals(2, list.items.size)
+        val firstChildren = list.items[0].children.single() as MdBlock.BulletList
+        assertEquals(
+            listOf(MdListItem(listOf(text("子项 A"))), MdListItem(listOf(text("子项 B")))),
+            firstChildren.items,
+        )
+        val secondChildren = list.items[1].children.single() as MdBlock.OrderedList
+        assertEquals(1, secondChildren.start)
+        assertEquals(
+            listOf(MdListItem(listOf(text("有序子项"))), MdListItem(listOf(text("另一个子项")))),
+            secondChildren.items,
+        )
+    }
+
+    @Test
+    fun parsesQuoteWithNestedList() {
+        val blocks = MarkdownParser.parse("> - 引用项\n>   - 嵌套子项")
+        val expected = MdBlock.Quote(
+            listOf(
+                MdBlock.BulletList(
+                    listOf(
+                        MdListItem(
+                            inlines = listOf(text("引用项")),
+                            children = listOf(
+                                MdBlock.BulletList(listOf(MdListItem(listOf(text("嵌套子项"))))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(listOf(expected), blocks)
+    }
+
+    @Test
+    fun joinsIndentedContinuationLinesIntoListItem() {
+        val blocks = MarkdownParser.parse("- 第一行\n  续行\n- 下一项")
+        val list = blocks.single() as MdBlock.BulletList
+        assertEquals(
+            listOf(
+                MdListItem(listOf(text("第一行续行"))),
+                MdListItem(listOf(text("下一项"))),
+            ),
+            list.items,
+        )
+    }
+
+    @Test
+    fun parsesFootnotesInReferenceOrder() {
+        val blocks = MarkdownParser.parse(
+            "正文引用[^note]和[^b]，未定义[^missing]。\n\n[^b]: 第二条注释\n[^note]: 第一条注释",
+        )
+        assertEquals(2, blocks.size)
+        val paragraph = blocks[0] as MdBlock.Paragraph
+        assertEquals(
+            listOf(
+                text("正文引用"),
+                MdInline.FootnoteRef(1, "note"),
+                text("和"),
+                MdInline.FootnoteRef(2, "b"),
+                text("，未定义[^missing]。"),
+            ),
+            paragraph.inlines,
+        )
+        val notes = blocks[1] as MdBlock.Footnotes
+        assertEquals(
+            listOf(
+                MdFootnote(1, "note", listOf(text("第一条注释"))),
+                MdFootnote(2, "b", listOf(text("第二条注释"))),
+            ),
+            notes.items,
+        )
+    }
+
+    @Test
+    fun stripsSimpleHtmlTagsAndDecodesEntities() {
+        val blocks = MarkdownParser.parse("<b>加粗</b><br>第二行 &amp; &lt;tag&gt; &#x4E2D;")
+        assertEquals(
+            listOf(
+                MdBlock.Paragraph(
+                    listOf(
+                        text("加粗"),
+                        MdInline.LineBreak,
+                        text("第二行 & <tag> 中"),
+                    ),
+                ),
+            ),
+            blocks,
+        )
     }
 }

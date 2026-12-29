@@ -47,6 +47,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -56,7 +57,10 @@ import androidx.compose.ui.unit.sp
 import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MdBlock
+import com.zenkit.documents.domain.MdFootnote
 import com.zenkit.documents.domain.MdInline
+import com.zenkit.documents.domain.MdListItem
+import com.zenkit.documents.domain.MdTableAlign
 import com.zenkit.documents.domain.UnsupportedReason
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.DocumentBadge
@@ -476,48 +480,33 @@ private fun MarkdownBlockView(
             Text(text = text, style = bodyStyle, modifier = modifier)
         }
 
-        is MdBlock.BulletList -> {
-            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                block.items.forEach { item ->
-                    Row(verticalAlignment = Alignment.Top) {
-                        Text(
-                            text = "•",
-                            style = bodyStyle,
-                            color = palette.accentText,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.width(16.dp),
-                        )
-                        val text = remember(item, fontSizeSp) { buildInline(item, palette, bodySize) }
-                        Text(
-                            text = text,
-                            style = bodyStyle,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
+        is MdBlock.BulletList -> MarkdownList(
+            items = block.items,
+            ordered = false,
+            start = 1,
+            fontSizeSp = fontSizeSp,
+            modifier = modifier,
+        )
 
-        is MdBlock.OrderedList -> {
-            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                block.items.forEachIndexed { index, item ->
-                    Row(verticalAlignment = Alignment.Top) {
-                        Text(
-                            text = "${block.start + index}.",
-                            style = bodyStyle,
-                            color = palette.muted,
-                            modifier = Modifier.width(28.dp),
-                        )
-                        val text = remember(item, fontSizeSp) { buildInline(item, palette, bodySize) }
-                        Text(
-                            text = text,
-                            style = bodyStyle,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
+        is MdBlock.OrderedList -> MarkdownList(
+            items = block.items,
+            ordered = true,
+            start = block.start,
+            fontSizeSp = fontSizeSp,
+            modifier = modifier,
+        )
+
+        is MdBlock.Table -> MarkdownTable(
+            block = block,
+            fontSizeSp = fontSizeSp,
+            modifier = modifier,
+        )
+
+        is MdBlock.Footnotes -> MarkdownFootnotes(
+            items = block.items,
+            fontSizeSp = fontSizeSp,
+            modifier = modifier,
+        )
 
         is MdBlock.CodeBlock -> {
             val codeSize = (fontSizeSp - 2).coerceAtLeast(10)
@@ -568,6 +557,206 @@ private fun MarkdownBlockView(
         }
 
         MdBlock.Divider -> ThinDivider(modifier = modifier.padding(vertical = 4.dp))
+    }
+}
+
+/** 无序 / 有序 / 任务列表：任务项用勾选框代替项目符号，嵌套子列表缩进并递归渲染。 */
+@Composable
+private fun MarkdownList(
+    items: List<MdListItem>,
+    ordered: Boolean,
+    start: Int,
+    fontSizeSp: Int,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    val bodySize = fontSizeSp.sp
+    val bodyStyle = TextStyle(
+        fontSize = bodySize,
+        lineHeight = (fontSizeSp * 1.65f).sp,
+        color = palette.body,
+    )
+    val markerWidth = if (ordered) 28.dp else 20.dp
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEachIndexed { index, item ->
+            Column {
+                Row(verticalAlignment = Alignment.Top) {
+                    val task = item.checked != null
+                    val marker = when {
+                        item.checked == true -> "☑"
+                        item.checked == false -> "☐"
+                        ordered -> "${start + index}."
+                        else -> "•"
+                    }
+                    Text(
+                        text = marker,
+                        style = bodyStyle,
+                        color = when {
+                            task -> palette.accentText
+                            ordered -> palette.muted
+                            else -> palette.accentText
+                        },
+                        fontWeight = if (ordered || task) FontWeight.Normal else FontWeight.Bold,
+                        modifier = Modifier.width(markerWidth),
+                    )
+                    val text = remember(item.inlines, fontSizeSp) { buildInline(item.inlines, palette, bodySize) }
+                    Text(
+                        text = text,
+                        style = bodyStyle,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (item.children.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .padding(start = markerWidth, top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        item.children.forEach { child ->
+                            MarkdownBlockView(block = child, fontSizeSp = fontSizeSp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 表格：表头加粗并铺抬升底色，各列等宽换行，单元格内支持行内格式。 */
+@Composable
+private fun MarkdownTable(
+    block: MdBlock.Table,
+    fontSizeSp: Int,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    val columns = maxOf(block.header.size, block.rows.maxOfOrNull { it.size } ?: 0)
+    if (columns == 0) return
+    val cellSp = (fontSizeSp - 1).coerceAtLeast(10)
+    val cellSize = cellSp.sp
+    val cellStyle = TextStyle(
+        fontSize = cellSize,
+        lineHeight = (cellSp * 1.5f).sp,
+        color = palette.body,
+    )
+    val aligns = block.alignments
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = DocumentsShapes.Inner,
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.hairline),
+    ) {
+        Column {
+            MarkdownTableRow(
+                cells = block.header,
+                columns = columns,
+                aligns = aligns,
+                isHeader = true,
+                style = cellStyle,
+                fontSizeSp = cellSp,
+            )
+            block.rows.forEach { row ->
+                ThinDivider()
+                MarkdownTableRow(
+                    cells = row,
+                    columns = columns,
+                    aligns = aligns,
+                    isHeader = false,
+                    style = cellStyle,
+                    fontSizeSp = cellSp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTableRow(
+    cells: List<List<MdInline>>,
+    columns: Int,
+    aligns: List<MdTableAlign>,
+    isHeader: Boolean,
+    style: TextStyle,
+    fontSizeSp: Int,
+) {
+    val palette = LocalDocumentsPalette.current
+    val rowModifier = if (isHeader) {
+        Modifier
+            .fillMaxWidth()
+            .background(palette.surfaceAlt)
+    } else {
+        Modifier.fillMaxWidth()
+    }
+    Row(modifier = rowModifier) {
+        for (column in 0 until columns) {
+            val alignment = when (aligns.getOrNull(column)) {
+                MdTableAlign.CENTER -> Alignment.Center
+                MdTableAlign.RIGHT -> Alignment.CenterEnd
+                else -> Alignment.CenterStart
+            }
+            val inlines = cells.getOrNull(column).orEmpty()
+            val text = remember(inlines, fontSizeSp) { buildInline(inlines, palette, style.fontSize) }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                contentAlignment = alignment,
+            ) {
+                Text(
+                    text = text,
+                    style = if (isHeader) style.copy(fontWeight = FontWeight.Bold, color = palette.text) else style,
+                    textAlign = when (aligns.getOrNull(column)) {
+                        MdTableAlign.CENTER -> TextAlign.Center
+                        MdTableAlign.RIGHT -> TextAlign.End
+                        else -> TextAlign.Start
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+/** 文末注释列表：细分隔线 + 「注释」标题 + 编号条目。 */
+@Composable
+private fun MarkdownFootnotes(
+    items: List<MdFootnote>,
+    fontSizeSp: Int,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    val noteSp = (fontSizeSp - 1).coerceAtLeast(10)
+    val noteSize = noteSp.sp
+    val noteStyle = TextStyle(
+        fontSize = noteSize,
+        lineHeight = (noteSp * 1.55f).sp,
+        color = palette.body,
+    )
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ThinDivider()
+        Text(
+            text = "注释",
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.muted,
+            fontWeight = FontWeight.Bold,
+        )
+        items.forEach { note ->
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    text = "[${note.index}]",
+                    style = noteStyle,
+                    color = palette.accentText,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.width(30.dp),
+                )
+                val text = remember(note.inlines, noteSp) { buildInline(note.inlines, palette, noteSize) }
+                Text(
+                    text = text,
+                    style = noteStyle,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 
@@ -633,6 +822,18 @@ private fun AnnotatedString.Builder.appendInline(
             is MdInline.Strike -> {
                 pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
                 appendInline(inline.children, palette, baseSize)
+                pop()
+            }
+
+            is MdInline.FootnoteRef -> {
+                pushStyle(
+                    SpanStyle(
+                        fontSize = (baseSize.value * 0.75f).sp,
+                        color = palette.accentText,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                append("[${inline.index}]")
                 pop()
             }
 
