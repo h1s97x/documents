@@ -7,6 +7,7 @@ import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.FileOpResult
+import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
 import com.zenkit.documents.domain.ReadingPositionStore
@@ -160,7 +161,7 @@ class RedesignViewModelTest {
         var textPdfHandler: (String) -> FileOpResult = { FileOpResult.Failure("未设置") }
         var imagePdfHandler: (List<String>) -> FileOpResult = { FileOpResult.Failure("未设置") }
         var writeHandler: ((String?, String, String) -> FileOpResult)? = null
-        var readHandler: ((String) -> String?)? = null
+        var readHandler: ((String) -> PlainTextResult)? = null
         val importUris = mutableListOf<String>()
         val textPdfUris = mutableListOf<String>()
         val imagePdfCalls = mutableListOf<List<String>>()
@@ -214,9 +215,10 @@ class RedesignViewModelTest {
             return FileOpResult.Success(entry.path, entry.name)
         }
 
-        override fun readPlainText(path: String): String? {
+        override fun readPlainText(path: String): PlainTextResult {
             readHandler?.let { return it(path) }
-            return texts[path]
+            val text = texts[path] ?: return PlainTextResult.Unreadable
+            return PlainTextResult.Success(text, TextEncoding.UTF_8)
         }
     }
 
@@ -423,12 +425,40 @@ class RedesignViewModelTest {
         assertEquals(Triple(path, "notes.txt", "新内容"), files.writes.last())
         assertEquals("新内容", files.texts[path])
 
-        // 读取失败：提示并回首页
-        files.readHandler = { null }
+        // 读取失败：提示并回首页；文件过大单独提示大小上限
+        files.readHandler = { PlainTextResult.Unreadable }
         vm.openEditorFor(entry)
         assertEquals(Route.Home, vm.state.value.route)
         assertNull(vm.state.value.editor)
         assertEquals("无法打开文件：notes.txt", vm.state.value.message)
+        vm.consumeMessage()
+        files.readHandler = { PlainTextResult.TooLarge }
+        vm.openEditorFor(entry)
+        assertEquals(Route.Home, vm.state.value.route)
+        assertNull(vm.state.value.editor)
+        assertEquals("文件超过 4 MB，无法在应用内编辑：notes.txt", vm.state.value.message)
+    }
+
+    @Test
+    fun editorLoadsDecodedPlainTextAndStartsClean() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }.apply { appDir = this@RedesignViewModelTest.appDir }
+        val path = "$appDir/gbk.txt"
+        files.addDoc(path, "占位", 500L)
+        repo.publish(listOf(doc("gbk.txt", modifiedAt = 500L, dir = "Documents/我的文档")))
+        files.readHandler = { PlainTextResult.Success("中文内容", TextEncoding.GB18030) }
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        val entry = repo.index.documents.first { it.name == "gbk.txt" }
+        vm.openEditorFor(entry)
+        val editor = vm.state.value.editor
+        assertEquals(Route.Editor, vm.state.value.route)
+        assertEquals("中文内容", editor?.content)
+        assertFalse(editor?.loading ?: true)
+        assertFalse(editor?.dirty ?: true)
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
     }
 
     @Test

@@ -25,6 +25,7 @@ import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.OfficeTextExtractor
 import com.zenkit.documents.domain.PdfSearch
+import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
@@ -673,15 +674,27 @@ class DocumentsViewModel(
             )
         }
         workScope.launch {
-            val text = withContext(io) { documentFiles.readPlainText(entry.path) }
+            val result = withContext(io) { documentFiles.readPlainText(entry.path) }
             if (!isActive) return@launch
             _state.update { s ->
                 val editor = s.editor
                 if (s.route == Route.Editor && editor != null && editor.path == entry.path) {
-                    if (text == null) {
-                        s.copy(editor = null, route = Route.Home, message = "无法打开文件：${entry.name}")
-                    } else {
-                        s.copy(editor = editor.copy(content = text, initialContent = text, loading = false))
+                    when (result) {
+                        is PlainTextResult.Success -> s.copy(
+                            editor = editor.copy(content = result.text, initialContent = result.text, loading = false),
+                        )
+
+                        PlainTextResult.TooLarge -> s.copy(
+                            editor = null,
+                            route = Route.Home,
+                            message = "文件超过 4 MB，无法在应用内编辑：${entry.name}",
+                        )
+
+                        PlainTextResult.Unreadable -> s.copy(
+                            editor = null,
+                            route = Route.Home,
+                            message = "无法打开文件：${entry.name}",
+                        )
                     }
                 } else {
                     s

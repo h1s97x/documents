@@ -20,6 +20,7 @@ import com.zenkit.documents.domain.EncodingDetector
 import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.MarkdownPlainText
 import com.zenkit.documents.domain.PdfTextLayout
+import com.zenkit.documents.domain.PlainTextResult
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -100,13 +101,17 @@ class LocalDocumentFiles(
         }
     }
 
-    override fun readPlainText(path: String): String? {
+    override fun readPlainText(path: String): PlainTextResult {
         return try {
             val file = File(path)
+            if (!file.isFile) return PlainTextResult.Unreadable
             // 编辑器是整文载入文本框，超大文件直接拒绝，避免内存占用过高
-            if (!file.isFile || file.length() > MAX_EDIT_BYTES) null else file.readText(Charsets.UTF_8)
+            if (file.length() > DocumentFiles.MAX_EDIT_BYTES) return PlainTextResult.TooLarge
+            // 与阅读器一致自动识别编码（GB18030 / UTF-16 / UTF-8），保存时统一写回 UTF-8
+            val decoded = EncodingDetector.decode(file.readBytes())
+            PlainTextResult.Success(decoded.text, decoded.encoding)
         } catch (_: Exception) {
-            null
+            PlainTextResult.Unreadable
         }
     }
 
@@ -300,7 +305,6 @@ class LocalDocumentFiles(
     private companion object {
         const val MAX_IMPORT_BYTES = 128L * 1024 * 1024
         const val MAX_TEXT_TO_PDF_BYTES = 4L * 1024 * 1024
-        const val MAX_EDIT_BYTES = 4L * 1024 * 1024
         const val MAX_IMAGE_PDF_PAGES = 50
         const val MAX_IMAGE_SIDE = 2400
         const val PAGE_WIDTH = 595

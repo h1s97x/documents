@@ -7,6 +7,15 @@ sealed interface FileOpResult {
     data class Failure(val message: String) : FileOpResult
 }
 
+/** 编辑器读取已有纯文本的结果：成功返回解码后的文本与识别出的编码，失败区分文件过大与无法读取。 */
+sealed interface PlainTextResult {
+    data class Success(val text: String, val encoding: TextEncoding) : PlainTextResult
+
+    data object TooLarge : PlainTextResult
+
+    data object Unreadable : PlainTextResult
+}
+
 /**
  * 本应用新增的写操作抽象（Android 侧用 ContentResolver + File + 系统 PdfDocument 实现，
  * JVM 单测用假实现）：导入文档、新建/保存文本、文本/Markdown 转 PDF、图片转 PDF。
@@ -23,7 +32,12 @@ interface DocumentFiles {
     /** [path] 非空表示覆盖已有文本文件（编辑器再次保存），否则在应用文档目录下按 [name] 新建。 */
     fun writeTextFile(path: String?, name: String, content: String): FileOpResult
 
-    fun readPlainText(path: String): String?
+    fun readPlainText(path: String): PlainTextResult
+
+    companion object {
+        /** 编辑器整文载入文本框的大小上限，超过时提示无法编辑。 */
+        const val MAX_EDIT_BYTES = 4L * 1024 * 1024
+    }
 }
 
 /** 未提供写实现时的兜底（JVM 测试默认构造用）。 */
@@ -39,5 +53,5 @@ object UnsupportedDocumentFiles : DocumentFiles {
     override fun writeTextFile(path: String?, name: String, content: String): FileOpResult =
         FileOpResult.Failure("暂不支持保存")
 
-    override fun readPlainText(path: String): String? = null
+    override fun readPlainText(path: String): PlainTextResult = PlainTextResult.Unreadable
 }
