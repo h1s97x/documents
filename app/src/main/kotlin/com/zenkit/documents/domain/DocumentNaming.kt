@@ -30,8 +30,18 @@ object DocumentNaming {
                 )
             }
         }.trim().trimEnd('.').trim()
-        return cleaned.ifEmpty { "未命名" }.take(MAX_NAME_LENGTH)
+        val safe = cleaned.ifEmpty { "未命名" }
+        if (safe.length <= MAX_NAME_LENGTH) return safe
+        // 超长截断时保留扩展名，避免长文件名的类型后缀被切掉导致无法识别
+        val ext = DocumentPath.extensionOf(safe)
+        val suffix = if (ext.isEmpty() || ext.length > MAX_EXTENSION_LENGTH) "" else ".$ext"
+        val stem = if (suffix.isEmpty()) safe else stripExtension(safe)
+        val budget = MAX_NAME_LENGTH - suffix.length
+        val cut = stem.take(budget).trimEnd('.', ' ').ifEmpty { "未命名" }
+        return cut + suffix
     }
+
+    private const val MAX_EXTENSION_LENGTH = 16
 
     /** 新建文本文件名：空名回退为「新建文本.txt」；清洗后若没有扩展名则补 `.txt`。 */
     fun ensureTextFileName(raw: String): String {

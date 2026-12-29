@@ -122,6 +122,20 @@ class DocumentNamingEdgeTest {
     }
 
     @Test
+    fun `keeps extension when truncating long file names`() {
+        val longPdf = DocumentNaming.sanitizeFileName("a".repeat(140) + ".pdf")
+        assertEquals(120, longPdf.length)
+        assertEquals("a".repeat(116) + ".pdf", longPdf)
+        assertEquals("pdf", DocumentPath.extensionOf(longPdf))
+        // 极端超长「扩展名」不按扩展名保留，整串截断
+        val weird = DocumentNaming.sanitizeFileName("b".repeat(130) + "." + "c".repeat(30))
+        assertEquals(120, weird.length)
+        assertEquals("b".repeat(120), weird)
+        // 文本文件名保留扩展名：不会把 .txt 截掉后再补一个 .txt
+        assertEquals("a".repeat(116) + ".txt", DocumentNaming.ensureTextFileName("a".repeat(140) + ".txt"))
+    }
+
+    @Test
     fun `text and pdf names handle blank and dotted inputs`() {
         assertEquals("新建文本.txt", DocumentNaming.ensureTextFileName("   "))
         assertEquals("a (1).txt", DocumentNaming.ensureTextFileName("a (1)"))
