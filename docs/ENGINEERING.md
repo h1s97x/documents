@@ -52,7 +52,7 @@
 ## 静态检查（ktlint）
 
 - 已接入 ktlint Gradle 插件 `15.0.1`（`org.jlleitschuh.gradle.ktlint`，使用插件默认 ktlint `1.5.0`）：版本写在 `gradle/libs.versions.toml`，根 `build.gradle.kts` 声明 `apply false`，`app/build.gradle.kts` 应用插件；未额外接入 detekt。
-- 配置（根 `.editorconfig`）：采用 `ktlint_code_style = intellij_idea` 对齐现有写法；`ktlint_function_naming_ignore_when_annotated_with = Composable` 允许 Compose 组件首字母大写；关闭 6 条当前代码未遵循的换行类规则（`argument-list-wrapping`、`class-signature`、`comment-wrapping`、`condition-wrapping`、`function-signature`、`multiline-if-else`），其余规则全部启用。
+- 配置（根 `.editorconfig`）：采用 `ktlint_code_style = intellij_idea` 对齐现有写法；`ktlint_function_naming_ignore_when_annotated_with = Composable` 允许 Compose 组件首字母大写；关闭 6 条当前代码未遵循的换行类规则（`argument-list-wrapping`、`class-signature`、`comment-wrapping`、`condition-wrapping`、`function-signature`、`multiline-if-else`）；另关闭 `filename` 规则（`DocumentCategories.kt` 以单文件承载多个类型别名，保留现有文件名），其余规则全部启用。
 - 为通过检查只做了不改变语义的格式化修正：ktlintFormat 自动整理 18 个源码文件：移除 16 处未使用 import、调整 import 排序、把 3 处 `return try/if` 单表达式函数改写为等价表达式函数体、枚举末尾补尾逗号与分号换行、括号与参数换行对齐。无逻辑改动。
 - 当前基线：`./gradlew :app:ktlintCheck` **0 项告警**；已纳入 CNB 的 `build-and-test` 流水线。
 - 后续可逐步开启上述关闭的规则并在 CI 中收紧，不建议使用 `ignoreFailures` 掩盖新告警。
