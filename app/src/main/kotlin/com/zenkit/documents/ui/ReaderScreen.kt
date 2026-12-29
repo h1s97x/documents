@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -28,8 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +42,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -54,6 +62,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MdBlock
@@ -61,6 +70,7 @@ import com.zenkit.documents.domain.MdFootnote
 import com.zenkit.documents.domain.MdInline
 import com.zenkit.documents.domain.MdListItem
 import com.zenkit.documents.domain.MdTableAlign
+import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.UnsupportedReason
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.DocumentBadge
@@ -69,8 +79,10 @@ import com.zenkit.documents.ui.components.DocumentsLoading
 import com.zenkit.documents.ui.components.EmptyState
 import com.zenkit.documents.ui.components.HeaderIconButton
 import com.zenkit.documents.ui.components.RoundTextButton
+import com.zenkit.documents.ui.components.SecondaryPillButton
 import com.zenkit.documents.ui.components.ThinDivider
 import com.zenkit.documents.ui.components.label
+import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsPalette
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
@@ -92,6 +104,8 @@ fun ReaderScreen(
     val content = reader?.content
     val readable = content is ReaderContent.Text || content is ReaderContent.Markdown
     val path = reader?.path
+    // 是否打开「选择文本编码」弹层
+    var encodingPickerOpen by remember(path) { mutableStateOf(false) }
     // 每个文档一份滚动状态：首次进入用上次保存的偏移作为初始值
     val scrollState = rememberSaveable(path, saver = ScrollState.Saver) {
         ScrollState(initial = (state.resumePosition?.scroll ?: 0).coerceAtLeast(0))
@@ -138,6 +152,7 @@ fun ReaderScreen(
                         encodingName = encodingName,
                         truncated = truncated,
                         fontSizeSp = state.fontSizeSp,
+                        onEncodingClick = { encodingPickerOpen = true },
                         onDecrease = viewModel::decreaseFontSize,
                         onIncrease = viewModel::increaseFontSize,
                     )
@@ -187,6 +202,21 @@ fun ReaderScreen(
                 }
             }
         }
+    }
+    if (encodingPickerOpen && readable) {
+        val encodingName = when (content) {
+            is ReaderContent.Text -> content.encodingName
+            is ReaderContent.Markdown -> content.encodingName
+        }
+        EncodingPickerDialog(
+            currentEncodingName = encodingName,
+            selected = reader?.encodingOverride,
+            onSelect = { encoding ->
+                encodingPickerOpen = false
+                viewModel.setEncodingOverride(encoding)
+            },
+            onDismiss = { encodingPickerOpen = false },
+        )
     }
 }
 
@@ -243,10 +273,12 @@ private fun ReaderBottomBar(
     encodingName: String?,
     truncated: Boolean,
     fontSizeSp: Int,
+    onEncodingClick: () -> Unit,
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
 ) {
     val palette = LocalDocumentsPalette.current
+    val fontScale = LocalDensity.current.fontScale
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -256,18 +288,31 @@ private fun ReaderBottomBar(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             if (encodingName != null) {
-                Surface(
-                    shape = DocumentsShapes.Pill,
-                    color = palette.surfaceAlt,
-                    border = BorderStroke(1.dp, palette.hairline),
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = scaledHeightDp(48, fontScale).dp)
+                        .clip(DocumentsShapes.Pill)
+                        .pressClickable(
+                            role = Role.Button,
+                            pressedScale = 0.94f,
+                            onClickLabel = "切换文本编码",
+                            onClick = onEncodingClick,
+                        ),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(
-                        text = "编码 $encodingName",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.body,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
+                    Surface(
+                        shape = DocumentsShapes.Pill,
+                        color = palette.surfaceAlt,
+                        border = BorderStroke(1.dp, palette.hairline),
+                    ) {
+                        Text(
+                            text = "编码 $encodingName",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.body,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
                 }
             }
             if (truncated) {
@@ -300,6 +345,116 @@ private fun ReaderBottomBar(
                 contentDescription = "增大字号",
                 enabled = fontSizeSp < FontSizeSpec.MAX,
                 onClick = onIncrease,
+            )
+        }
+    }
+}
+
+/** 手动切换文本编码弹层：「自动识别」加五种内置编码，单选后立即重新解码。 */
+@Composable
+private fun EncodingPickerDialog(
+    currentEncodingName: String?,
+    selected: TextEncoding?,
+    onSelect: (TextEncoding?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = DocumentsShapes.Panel,
+            color = palette.surface,
+            border = BorderStroke(1.dp, palette.hairline),
+            shadowElevation = 18.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+            ) {
+                Text(
+                    text = "选择文本编码",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.text,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (currentEncodingName != null) {
+                        "当前按 $currentEncodingName 显示；识别有误时可手动指定编码重新解码。"
+                    } else {
+                        "识别有误时可手动指定编码重新解码。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(12.dp))
+                EncodingOptionRow(
+                    title = "自动识别",
+                    subtitle = "按 BOM、UTF-8、GB18030 等规则自动判断",
+                    selected = selected == null,
+                    onClick = { onSelect(null) },
+                )
+                TextEncoding.entries.forEach { encoding ->
+                    EncodingOptionRow(
+                        title = encoding.displayName,
+                        subtitle = null,
+                        selected = selected == encoding,
+                        onClick = { onSelect(encoding) },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                SecondaryPillButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EncodingOptionRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    val fontScale = LocalDensity.current.fontScale
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .heightIn(min = scaledHeightDp(48, fontScale).dp)
+            .clip(DocumentsShapes.Inner)
+            .background(if (selected) palette.surfaceAlt else Color.Transparent)
+            .pressClickable(role = Role.RadioButton, pressedScale = 0.98f, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (selected) palette.accentText else palette.text,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                )
+            }
+        }
+        if (selected) {
+            Text(
+                text = "✓",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.accentText,
+                fontWeight = FontWeight.Bold,
             )
         }
     }

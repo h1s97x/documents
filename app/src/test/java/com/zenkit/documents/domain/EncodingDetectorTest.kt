@@ -102,4 +102,33 @@ class EncodingDetectorTest {
         assertEquals(TextEncoding.UTF_8, doc.encoding)
         assertFalse(doc.truncated)
     }
+
+    @Test
+    fun forcedEncodingOverridesAutoDetection() {
+        val gbBytes = "中文内容".toByteArray(gb18030)
+        // 强制按 UTF-8 解码 GB18030 字节：编码标记为用户所选，非法字节替换为 U+FFFD
+        val asUtf8 = EncodingDetector.decode(gbBytes, forced = TextEncoding.UTF_8)
+        assertEquals(TextEncoding.UTF_8, asUtf8.encoding)
+        assertTrue(asUtf8.text.contains('\uFFFD'))
+        // 强制按 GB18030 解码同一份字节：原文完整还原
+        val asGb = EncodingDetector.decode(gbBytes, forced = TextEncoding.GB18030)
+        assertEquals(TextEncoding.GB18030, asGb.encoding)
+        assertEquals("中文内容", asGb.text)
+    }
+
+    @Test
+    fun forcedEncodingStripsMatchingBomAndNormalizesNewlines() {
+        val utf8Bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "a\r\nb".toByteArray()
+        val forcedUtf8 = EncodingDetector.decode(utf8Bom, forced = TextEncoding.UTF_8)
+        assertEquals("a\nb", forcedUtf8.text)
+
+        val utf16 = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + "Hi".toByteArray(utf16le)
+        val forced16 = EncodingDetector.decode(utf16, forced = TextEncoding.UTF_16_LE)
+        assertEquals("Hi", forced16.text)
+        assertEquals(TextEncoding.UTF_16_LE, forced16.encoding)
+
+        val truncated = EncodingDetector.decode("abcdef".toByteArray(), maxChars = 2, forced = TextEncoding.ISO_8859_1)
+        assertEquals("ab", truncated.text)
+        assertTrue(truncated.truncated)
+    }
 }

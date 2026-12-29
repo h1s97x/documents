@@ -9,6 +9,7 @@ import com.zenkit.documents.domain.DocxFormatException
 import com.zenkit.documents.domain.DocxTextExtractor
 import com.zenkit.documents.domain.EncodingDetector
 import com.zenkit.documents.domain.PdfTextExtractor
+import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.UnsupportedReason
 import java.io.ByteArrayOutputStream
@@ -38,13 +39,13 @@ class LocalDocumentRepository(
         scanner.scan(storageRoot(), isCancelled = isCancelled)
     }
 
-    override fun readTextDocument(path: String): TextLoadResult {
+    override fun readTextDocument(path: String, encoding: TextEncoding?): TextLoadResult {
         return try {
             val file = File(path)
             if (!file.isFile) return TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
             val size = file.length()
             val bytes = file.inputStream().use { readUpTo(it, maxTextBytes) }
-            val doc = EncodingDetector.decode(bytes)
+            val doc = EncodingDetector.decode(bytes, forced = encoding)
             TextLoadResult.Success(
                 text = doc.text,
                 encoding = doc.encoding,

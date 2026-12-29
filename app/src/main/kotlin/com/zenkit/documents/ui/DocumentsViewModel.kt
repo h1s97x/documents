@@ -27,6 +27,7 @@ import com.zenkit.documents.domain.RecentList
 import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
+import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
 import com.zenkit.documents.domain.UnsupportedReason
@@ -83,6 +84,8 @@ data class ReaderState(
     val kind: DocumentKind,
     val loading: Boolean = true,
     val content: ReaderContent? = null,
+    /** 用户手动指定的文本编码；null 表示自动识别。仅对纯文本 / Markdown 生效。 */
+    val encodingOverride: TextEncoding? = null,
 )
 
 /** PDF 页内搜索状态：页面文本提取与命中片段均由 ViewModel 异步完成。 */
@@ -342,6 +345,20 @@ class DocumentsViewModel(
         _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null) }
     }
 
+    // ---------- 手动切换文本编码 ----------
+
+    /**
+     * 以指定编码重新解码当前纯文本 / Markdown 文档；[encoding] 为 null 时恢复自动识别。
+     * DOCX 等非文本编码文档忽略该操作。
+     */
+    fun setEncodingOverride(encoding: TextEncoding?) {
+        val reader = _state.value.reader ?: return
+        if (reader.kind != DocumentKind.TEXT && reader.kind != DocumentKind.MARKDOWN) return
+        if (reader.encodingOverride == encoding) return
+        val entry = _state.value.documents.firstOrNull { it.path == reader.path } ?: fileEntry(reader.path)
+        loadReader(entry, encodingOverride = encoding)
+    }
+
     // ---------- 阅读位置记忆 ----------
 
     /** PDF 翻页停稳后记录当前页码（从 0 开始），下次打开直接从该页继续。 */
@@ -473,20 +490,27 @@ class DocumentsViewModel(
     // ---------- 内部工具 ----------
 
     /** 在后台读取文本类文档并解析出阅读内容；切回或打开新文档时结果自动丢弃。 */
-    private fun loadReader(entry: DocumentEntry) {
+    private fun loadReader(entry: DocumentEntry, encodingOverride: TextEncoding? = null) {
         readerJob?.cancel()
         _state.update {
-            it.copy(reader = ReaderState(path = entry.path, title = entry.name, kind = entry.kind))
+            it.copy(
+                reader = ReaderState(
+                    path = entry.path,
+                    title = entry.name,
+                    kind = entry.kind,
+                    encodingOverride = encodingOverride,
+                ),
+            )
         }
         readerJob = workScope.launch {
             val content = withContext(io) {
-                runCatching { readContent(entry) }
+                runCatching { readContent(entry, encodingOverride) }
                     .getOrElse { ReaderContent.Unsupported(UnsupportedReason.READ_FAILED) }
             }
             if (!isActive) return@launch
             _state.update { s ->
                 val current = s.reader
-                if (current != null && current.path == entry.path) {
+                if (current != null && current.path == entry.path && current.encodingOverride == encodingOverride) {
                     s.copy(reader = current.copy(loading = false, content = content))
                 } else {
                     s
@@ -495,9 +519,9 @@ class DocumentsViewModel(
         }
     }
 
-    private fun readContent(entry: DocumentEntry): ReaderContent = when (entry.kind) {
-        DocumentKind.TEXT -> textContent(repository.readTextDocument(entry.path))
-        DocumentKind.MARKDOWN -> when (val result = repository.readTextDocument(entry.path)) {
+    private fun readContent(entry: DocumentEntry, encodingOverride: TextEncoding?): ReaderContent = when (entry.kind) {
+        DocumentKind.TEXT -> textContent(repository.readTextDocument(entry.path, encodingOverride))
+        DocumentKind.MARKDOWN -> when (val result = repository.readTextDocument(entry.path, encodingOverride)) {
             is TextLoadResult.Success -> ReaderContent.Markdown(
                 blocks = MarkdownParser.parse(result.text),
                 encodingName = result.encoding?.displayName,

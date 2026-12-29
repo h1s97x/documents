@@ -19,8 +19,8 @@ interface DocumentRepository {
 
     suspend fun scan(isCancelled: () -> Boolean = { false }): DocumentIndex
 
-    /** 纯文本 / Markdown 等文本文件：按字节上限读取并识别编码。 */
-    fun readTextDocument(path: String): TextLoadResult
+    /** 纯文本 / Markdown 等文本文件：按字节上限读取并识别编码；[encoding] 非空时按指定编码解码。 */
+    fun readTextDocument(path: String, encoding: TextEncoding? = null): TextLoadResult
 
     /** .docx 文件：提取纯文本；不支持的旧格式由调用方自行判定。 */
     fun readWordDocument(path: String): TextLoadResult

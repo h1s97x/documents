@@ -46,8 +46,16 @@ object EncodingDetector {
         return TextEncoding.ISO_8859_1
     }
 
-    fun decode(bytes: ByteArray, maxChars: Int = DEFAULT_MAX_CHARS): TextDoc {
-        val encoding = detect(bytes)
+    /**
+     * 解码文本字节：默认自动识别编码；[forced] 非空时按用户指定的编码强制解码（容忍非法字节，
+     * 以替换字符显示），用于自动识别错误时手动切换编码。
+     */
+    fun decode(
+        bytes: ByteArray,
+        maxChars: Int = DEFAULT_MAX_CHARS,
+        forced: TextEncoding? = null,
+    ): TextDoc {
+        val encoding = forced ?: detect(bytes)
         val body = stripBom(bytes, encoding)
         val raw = decodeLenient(body, encoding)
         val normalized = normalizeNewlines(raw)

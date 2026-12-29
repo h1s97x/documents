@@ -7,6 +7,7 @@ import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MdBlock
+import com.zenkit.documents.domain.MdInline
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
 import com.zenkit.documents.domain.ReadingPositionStore
@@ -38,6 +39,9 @@ class DocumentsViewModelTest {
         var scanCalls = 0
         val existing = mutableSetOf<String>()
         var textResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+        /** 指定编码时的返回结果；为 null 时回退到 textResult */
+        var forcedTextResult: TextLoadResult? = null
+        val textEncodings = mutableListOf<TextEncoding?>()
         var wordResult: TextLoadResult = TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
         var textError: Exception? = null
         var textCalls = 0
@@ -62,10 +66,11 @@ class DocumentsViewModelTest {
             return index
         }
 
-        override fun readTextDocument(path: String): TextLoadResult {
+        override fun readTextDocument(path: String, encoding: TextEncoding?): TextLoadResult {
             textCalls++
+            textEncodings += encoding
             textError?.let { throw it }
-            return textResult
+            return if (encoding != null) forcedTextResult ?: textResult else textResult
         }
 
         override fun readWordDocument(path: String): TextLoadResult {
@@ -623,6 +628,83 @@ class DocumentsViewModelTest {
         assertTrue(content.blocks[0] is MdBlock.Heading)
         assertEquals(1, (content.blocks[0] as MdBlock.Heading).level)
         assertTrue(content.blocks[1] is MdBlock.Paragraph)
+    }
+
+    @Test
+    fun setEncodingOverrideReloadsTextAndMarkdownWithSelectedEncoding() {
+        val repository = FakeRepository()
+        val md = doc("note.md")
+        val txt = doc("note.txt")
+        repository.publish(listOf(md, txt))
+        repository.textResult = TextLoadResult.Success("# 乱码", TextEncoding.UTF_8, truncated = false)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(md)
+        assertEquals(listOf<TextEncoding?>(null), repository.textEncodings)
+        assertEquals(
+            TextEncoding.UTF_8.displayName,
+            (vm.state.value.reader!!.content as ReaderContent.Markdown).encodingName,
+        )
+
+        repository.forcedTextResult = TextLoadResult.Success("# 正确", TextEncoding.GB18030, truncated = false)
+        vm.setEncodingOverride(TextEncoding.GB18030)
+
+        val reader = vm.state.value.reader!!
+        assertFalse(reader.loading)
+        assertEquals(TextEncoding.GB18030, reader.encodingOverride)
+        val content = reader.content as ReaderContent.Markdown
+        assertEquals(TextEncoding.GB18030.displayName, content.encodingName)
+        assertEquals(MdBlock.Heading(1, listOf(MdInline.Text("正确"))), content.blocks.single())
+        assertEquals(listOf(null, TextEncoding.GB18030), repository.textEncodings)
+
+        // 重复选择同一编码不重新读取
+        vm.setEncodingOverride(TextEncoding.GB18030)
+        assertEquals(2, repository.textCalls)
+
+        // 恢复自动识别
+        vm.setEncodingOverride(null)
+        val auto = vm.state.value.reader!!
+        assertNull(auto.encodingOverride)
+        assertEquals(TextEncoding.UTF_8.displayName, (auto.content as ReaderContent.Markdown).encodingName)
+        assertEquals(listOf(null, TextEncoding.GB18030, null), repository.textEncodings)
+
+        // 纯文本同样生效
+        repository.forcedTextResult = TextLoadResult.Success("解码文本", TextEncoding.UTF_16_LE, truncated = false)
+        vm.openDocument(txt)
+        vm.setEncodingOverride(TextEncoding.UTF_16_LE)
+        val textReader = vm.state.value.reader!!
+        assertEquals(TextEncoding.UTF_16_LE, textReader.encodingOverride)
+        val text = textReader.content as ReaderContent.Text
+        assertEquals("解码文本", text.text)
+        assertEquals(TextEncoding.UTF_16_LE.displayName, text.encodingName)
+    }
+
+    @Test
+    fun setEncodingOverrideIgnoresDocxAndReopenResetsOverride() {
+        val repository = FakeRepository()
+        val docx = doc("report.docx")
+        val txt = doc("notes.txt")
+        repository.publish(listOf(docx, txt))
+        repository.textResult = TextLoadResult.Success("正文", TextEncoding.UTF_8, truncated = false)
+        repository.wordResult = TextLoadResult.Success("Word 内容", encoding = null, truncated = false)
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(docx)
+        vm.setEncodingOverride(TextEncoding.GB18030)
+        assertNull(vm.state.value.reader!!.encodingOverride)
+        assertEquals(0, repository.textCalls)
+        assertEquals(1, repository.wordCalls)
+
+        vm.back()
+        vm.openDocument(txt)
+        vm.setEncodingOverride(TextEncoding.GB18030)
+        assertEquals(TextEncoding.GB18030, vm.state.value.reader!!.encodingOverride)
+        vm.back()
+        vm.openDocument(txt)
+        assertNull(vm.state.value.reader!!.encodingOverride)
+        assertEquals(listOf(null, TextEncoding.GB18030, null), repository.textEncodings)
     }
 
     @Test
