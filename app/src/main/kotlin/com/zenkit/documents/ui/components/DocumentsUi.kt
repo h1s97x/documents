@@ -104,6 +104,7 @@ fun SortOrder.label(): String = when (this) {
     SortOrder.MODIFIED_DESC -> "最近修改"
     SortOrder.NAME_ASC -> "按名称"
     SortOrder.SIZE_DESC -> "按大小"
+    SortOrder.TYPE_ASC -> "按类型"
 }
 
 fun ThemeMode.label(): String = when (this) {
@@ -658,6 +659,41 @@ fun SortChip(
             text = order.label(),
             style = MaterialTheme.typography.labelMedium,
             color = palette.text,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 排序方向开关：显示当前实际方向（↓ 降序 / ↑ 升序），点击在当前排序方式上整体翻转。 */
+@Composable
+fun SortDirectionChip(
+    descending: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDocumentsPalette.current
+    val fontScale = LocalDensity.current.fontScale
+    Box(
+        modifier = modifier
+            .heightIn(min = scaledHeightDp(40, fontScale).dp)
+            .clip(DocumentsShapes.Pill)
+            .background(palette.surfaceHigh)
+            .border(1.dp, palette.hairline, DocumentsShapes.Pill)
+            .pressClickable(
+                role = Role.Button,
+                pressedScale = 0.92f,
+                onClickLabel = if (descending) "切换为升序" else "切换为降序",
+                onClick = onClick,
+            )
+            .semantics { contentDescription = if (descending) "当前降序，点击切换为升序" else "当前升序，点击切换为降序" }
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (descending) "↓" else "↑",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.onAccentSoft,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
     }

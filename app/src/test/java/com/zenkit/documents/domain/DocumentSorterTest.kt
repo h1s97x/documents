@@ -33,6 +33,43 @@ class DocumentSorterTest {
     }
 
     @Test
+    fun typeAscGroupsByKindThenName() {
+        // DocumentKind 顺序：PDF → WORD → TEXT → MARKDOWN → OTHER
+        assertEquals(
+            listOf("b.pdf", "d.docx", "c.txt", "A.md", "e.xlsx"),
+            DocumentSorter.sort(docs, SortOrder.TYPE_ASC).map { it.name },
+        )
+    }
+
+    @Test
+    fun reversedFlipsAnySortOrder() {
+        assertEquals(
+            listOf("b.pdf", "d.docx", "c.txt", "A.md", "e.xlsx"),
+            DocumentSorter.sort(docs, SortOrder.MODIFIED_DESC, reversed = true).map { it.name },
+        )
+        assertEquals(
+            listOf("e.xlsx", "d.docx", "c.txt", "b.pdf", "A.md"),
+            DocumentSorter.sort(docs, SortOrder.NAME_ASC, reversed = true).map { it.name },
+        )
+        assertEquals(
+            listOf("e.xlsx", "A.md", "d.docx", "c.txt", "b.pdf"),
+            DocumentSorter.sort(docs, SortOrder.SIZE_DESC, reversed = true).map { it.name },
+        )
+        assertEquals(
+            listOf("e.xlsx", "A.md", "c.txt", "d.docx", "b.pdf"),
+            DocumentSorter.sort(docs, SortOrder.TYPE_ASC, reversed = true).map { it.name },
+        )
+    }
+
+    @Test
+    fun defaultDescendingMatchesNaturalDirection() {
+        assertTrue(SortOrder.MODIFIED_DESC.defaultDescending)
+        assertTrue(SortOrder.SIZE_DESC.defaultDescending)
+        assertTrue(!SortOrder.NAME_ASC.defaultDescending)
+        assertTrue(!SortOrder.TYPE_ASC.defaultDescending)
+    }
+
+    @Test
     fun filterSelectsKindAndAllKeepsEverything() {
         assertEquals(listOf("b.pdf"), DocumentSorter.filter(docs, CategoryFilter.PDF).map { it.name })
         assertEquals(listOf("A.md"), DocumentSorter.filter(docs, CategoryFilter.MARKDOWN).map { it.name })

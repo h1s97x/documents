@@ -115,6 +115,8 @@ data class DocumentsUiState(
     val query: String = "",
     val filter: CategoryFilter = CategoryFilter.ALL,
     val sortOrder: SortOrder = SortOrder.MODIFIED_DESC,
+    /** 是否在当前排序方式的默认方向基础上整体倒序。 */
+    val sortReversed: Boolean = false,
     val viewMode: ViewMode = ViewMode.LIST,
     val fontSizeSp: Int = FontSizeSpec.DEFAULT,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -169,6 +171,7 @@ class DocumentsViewModel(
                 themeMode = settings.themeMode,
                 viewMode = settings.viewMode,
                 sortOrder = settings.sortOrder,
+                sortReversed = settings.sortReversed,
                 filter = settings.filter,
             )
         }
@@ -256,6 +259,11 @@ class DocumentsViewModel(
     fun setSortOrder(order: SortOrder) {
         if (_state.value.sortOrder == order) return
         updateSettings { derive(it.copy(sortOrder = order)) }
+    }
+
+    /** 切换排序方向：在当前排序方式默认方向的基础上整体倒序 / 恢复正序。 */
+    fun toggleSortDirection() {
+        updateSettings { derive(it.copy(sortReversed = !it.sortReversed)) }
     }
 
     fun setViewMode(mode: ViewMode) {
@@ -553,7 +561,13 @@ class DocumentsViewModel(
     }
 
     private fun derive(state: DocumentsUiState): DocumentsUiState = state.copy(
-        visible = DocumentSorter.visible(state.documents, state.query, state.filter, state.sortOrder),
+        visible = DocumentSorter.visible(
+            docs = state.documents,
+            query = state.query,
+            filter = state.filter,
+            order = state.sortOrder,
+            reversed = state.sortReversed,
+        ),
         counts = DocumentSorter.counts(state.documents),
     )
 
@@ -566,6 +580,7 @@ class DocumentsViewModel(
                 themeMode = s.themeMode,
                 viewMode = s.viewMode,
                 sortOrder = s.sortOrder,
+                sortReversed = s.sortReversed,
                 filter = s.filter,
             ),
         )

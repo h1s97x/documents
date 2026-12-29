@@ -364,6 +364,46 @@ class DocumentsViewModelTest {
     }
 
     @Test
+    fun toggleSortDirectionReversesVisibleAndPersists() {
+        val repository = FakeRepository()
+        repository.publish(
+            listOf(
+                doc("b.pdf", size = 300, modifiedAt = 100),
+                doc("A.md", size = 100, modifiedAt = 300),
+                doc("c.txt", size = 200, modifiedAt = 200),
+            ),
+        )
+        val settings = FakeSettingsStore()
+        val vm = newViewModel(repository = repository, settings = settings)
+        vm.refreshAccess()
+
+        assertEquals(listOf("A.md", "c.txt", "b.pdf"), vm.state.value.visible.map { it.name })
+        assertFalse(vm.state.value.sortReversed)
+
+        vm.toggleSortDirection()
+        assertTrue(vm.state.value.sortReversed)
+        assertEquals(listOf("b.pdf", "c.txt", "A.md"), vm.state.value.visible.map { it.name })
+        assertTrue(settings.stored.sortReversed)
+
+        // 倒序开关对其它排序方式同样生效，切换排序方式时保持
+        vm.setSortOrder(SortOrder.TYPE_ASC)
+        assertEquals(listOf("A.md", "c.txt", "b.pdf"), vm.state.value.visible.map { it.name })
+        assertTrue(vm.state.value.sortReversed)
+
+        vm.toggleSortDirection()
+        assertFalse(vm.state.value.sortReversed)
+        assertEquals(listOf("b.pdf", "c.txt", "A.md"), vm.state.value.visible.map { it.name })
+        assertFalse(settings.stored.sortReversed)
+
+        // 启动时从设置恢复倒序偏好
+        val restored = newViewModel(
+            repository = FakeRepository(),
+            settings = FakeSettingsStore(ReaderSettings(sortReversed = true)),
+        )
+        assertTrue(restored.state.value.sortReversed)
+    }
+
+    @Test
     fun settingSameFilterOrSortSkipsSave() {
         val settings = FakeSettingsStore()
         val vm = newViewModel(settings = settings)

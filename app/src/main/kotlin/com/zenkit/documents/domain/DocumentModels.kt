@@ -8,7 +8,14 @@ enum class CategoryFilter { ALL, PDF, WORD, TEXT, MARKDOWN, OTHER }
 
 enum class ViewMode { LIST, GRID }
 
-enum class SortOrder { MODIFIED_DESC, NAME_ASC, SIZE_DESC }
+enum class SortOrder { MODIFIED_DESC, NAME_ASC, SIZE_DESC, TYPE_ASC }
+
+/** 该排序方式的默认方向是否为降序（倒序开关在此基础上整体翻转）。 */
+val SortOrder.defaultDescending: Boolean
+    get() = when (this) {
+        SortOrder.MODIFIED_DESC, SortOrder.SIZE_DESC -> true
+        SortOrder.NAME_ASC, SortOrder.TYPE_ASC -> false
+    }
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -34,6 +41,7 @@ data class ReaderSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val viewMode: ViewMode = ViewMode.LIST,
     val sortOrder: SortOrder = SortOrder.MODIFIED_DESC,
+    val sortReversed: Boolean = false,
     val filter: CategoryFilter = CategoryFilter.ALL,
 )
 

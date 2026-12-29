@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.dp
 import com.zenkit.documents.BuildConfig
 import com.zenkit.documents.domain.CategoryFilter
 import com.zenkit.documents.domain.DocumentKind
+import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.ViewMode
+import com.zenkit.documents.domain.defaultDescending
 import com.zenkit.documents.ui.components.DocIcon
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.DocumentCard
@@ -58,6 +60,7 @@ import com.zenkit.documents.ui.components.HeaderIconButton
 import com.zenkit.documents.ui.components.RecentCard
 import com.zenkit.documents.ui.components.SearchField
 import com.zenkit.documents.ui.components.SortChip
+import com.zenkit.documents.ui.components.SortDirectionChip
 import com.zenkit.documents.ui.components.ViewModeToggle
 import com.zenkit.documents.ui.components.label
 import com.zenkit.documents.ui.components.staggeredEntrance
@@ -196,6 +199,7 @@ fun HomeScreen(
                     ListMetaBar(
                         state = state,
                         onSortClick = viewModel::setSortOrder,
+                        onSortDirectionClick = viewModel::toggleSortDirection,
                         onViewMode = viewModel::setViewMode,
                     )
                 }
@@ -276,7 +280,8 @@ fun HomeScreen(
 @Composable
 private fun ListMetaBar(
     state: DocumentsUiState,
-    onSortClick: (com.zenkit.documents.domain.SortOrder) -> Unit,
+    onSortClick: (SortOrder) -> Unit,
+    onSortDirectionClick: () -> Unit,
     onViewMode: (ViewMode) -> Unit,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -328,14 +333,19 @@ private fun ListMetaBar(
             order = state.sortOrder,
             onClick = { onSortClick(nextSortOrder(state.sortOrder)) },
         )
+        Spacer(Modifier.width(6.dp))
+        SortDirectionChip(
+            descending = state.sortOrder.defaultDescending != state.sortReversed,
+            onClick = onSortDirectionClick,
+        )
         Spacer(Modifier.width(8.dp))
         ViewModeToggle(mode = state.viewMode, onSelect = onViewMode)
     }
 }
 
-/** 排序按钮循环切换：最近修改 → 按名称 → 按大小 → 最近修改。 */
-private fun nextSortOrder(current: com.zenkit.documents.domain.SortOrder): com.zenkit.documents.domain.SortOrder {
-    val orders = com.zenkit.documents.domain.SortOrder.entries
+/** 排序按钮循环切换：最近修改 → 按名称 → 按大小 → 按类型 → 最近修改。 */
+private fun nextSortOrder(current: SortOrder): SortOrder {
+    val orders = SortOrder.entries
     return orders[(current.ordinal + 1) % orders.size]
 }
 

@@ -54,6 +54,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         themeMode = enumOrDefault(prefs.getString(KEY_THEME, null), ThemeMode.SYSTEM),
         viewMode = enumOrDefault(prefs.getString(KEY_VIEW, null), ViewMode.LIST),
         sortOrder = enumOrDefault(prefs.getString(KEY_SORT, null), SortOrder.MODIFIED_DESC),
+        sortReversed = prefs.getBoolean(KEY_SORT_REVERSED, false),
         filter = enumOrDefault(prefs.getString(KEY_FILTER, null), CategoryFilter.ALL),
     )
 
@@ -63,6 +64,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putString(KEY_THEME, settings.themeMode.name)
             .putString(KEY_VIEW, settings.viewMode.name)
             .putString(KEY_SORT, settings.sortOrder.name)
+            .putBoolean(KEY_SORT_REVERSED, settings.sortReversed)
             .putString(KEY_FILTER, settings.filter.name)
             .apply()
     }
@@ -76,6 +78,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         const val KEY_THEME = "theme_mode"
         const val KEY_VIEW = "view_mode"
         const val KEY_SORT = "sort_order"
+        const val KEY_SORT_REVERSED = "sort_reversed"
         const val KEY_FILTER = "filter"
     }
 }
