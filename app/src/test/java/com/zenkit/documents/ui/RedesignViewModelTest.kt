@@ -1,0 +1,641 @@
+package com.zenkit.documents.ui
+
+import com.zenkit.documents.domain.DocumentEntry
+import com.zenkit.documents.domain.DocumentFiles
+import com.zenkit.documents.domain.DocumentIndex
+import com.zenkit.documents.domain.DocumentNaming
+import com.zenkit.documents.domain.DocumentPath
+import com.zenkit.documents.domain.DocumentRepository
+import com.zenkit.documents.domain.FileOpResult
+import com.zenkit.documents.domain.ReaderSettings
+import com.zenkit.documents.domain.ReadingPosition
+import com.zenkit.documents.domain.ReadingPositionStore
+import com.zenkit.documents.domain.RecentEntry
+import com.zenkit.documents.domain.RecentStore
+import com.zenkit.documents.domain.RecycleBin
+import com.zenkit.documents.domain.RecycleEntry
+import com.zenkit.documents.domain.RecycleStore
+import com.zenkit.documents.domain.SettingsStore
+import com.zenkit.documents.domain.TextEncoding
+import com.zenkit.documents.domain.TextLoadResult
+import com.zenkit.documents.domain.TypeCategory
+import com.zenkit.documents.domain.UnsupportedReason
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+
+class RedesignViewModelTest {
+
+    private val root = "/storage/emulated/0"
+    private val appDir = DocumentNaming.appDir(root)
+
+    private fun millis(y: Int, m: Int, d: Int, h: Int = 10): Long =
+        LocalDateTime.of(y, m, d, h, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+    private class FakeRepository : DocumentRepository {
+        var granted = true
+        var root = "/storage/emulated/0"
+        var index = DocumentIndex(emptyList(), truncated = false, visitedCount = 0)
+        var scanCalls = 0
+        val existing = mutableSetOf<String>()
+
+        fun publish(docs: List<DocumentEntry>) {
+            index = DocumentIndex(docs, truncated = false, visitedCount = docs.size)
+            existing.clear()
+            existing += docs.map { it.path }
+        }
+
+        override fun hasAccess(): Boolean = granted
+
+        override fun storageRoot(): String = root
+
+        override suspend fun scan(isCancelled: () -> Boolean): DocumentIndex {
+            scanCalls++
+            return index
+        }
+
+        override fun readTextDocument(path: String, encoding: TextEncoding?): TextLoadResult =
+            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+
+        override fun readWordDocument(path: String): TextLoadResult =
+            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+
+        override fun readRtfDocument(path: String): TextLoadResult =
+            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+
+        override fun readOfficeDocument(path: String): TextLoadResult =
+            TextLoadResult.Failure(UnsupportedReason.READ_FAILED)
+
+        override fun readPdfTextPages(path: String): List<String> = emptyList()
+
+        override fun exists(path: String): Boolean = path in existing
+    }
+
+    private class FakeRecentStore(initial: List<RecentEntry> = emptyList()) : RecentStore {
+        var stored: List<RecentEntry> = initial
+        override fun load(): List<RecentEntry> = stored
+        override fun save(entries: List<RecentEntry>) {
+            stored = entries
+        }
+    }
+
+    private class FakeSettingsStore : SettingsStore {
+        var stored: ReaderSettings = ReaderSettings()
+        override fun load(): ReaderSettings = stored
+        override fun save(settings: ReaderSettings) {
+            stored = settings
+        }
+    }
+
+    private class FakePositionStore(initial: List<ReadingPosition> = emptyList()) : ReadingPositionStore {
+        var stored: List<ReadingPosition> = initial
+        override fun load(): List<ReadingPosition> = stored
+        override fun save(positions: List<ReadingPosition>) {
+            stored = positions
+        }
+    }
+
+    private class FakeRecycleStore(initial: List<RecycleEntry> = emptyList()) : RecycleStore {
+        var stored: List<RecycleEntry> = initial
+        var saveCalls = 0
+        override fun load(): List<RecycleEntry> = stored
+        override fun save(entries: List<RecycleEntry>) {
+            stored = entries
+            saveCalls++
+        }
+    }
+
+    private class FakeRecycleBin(private val repo: FakeRepository) : RecycleBin {
+        val items = LinkedHashMap<String, RecycleEntry>()
+        var failMove = false
+        var failRestore = false
+        var failPurge = false
+        private var counter = 0
+
+        override fun moveToRecycle(entry: DocumentEntry, deletedAt: Long): RecycleEntry? {
+            if (failMove || entry.path !in repo.existing) return null
+            val id = "item_${deletedAt}_${counter++}"
+            repo.existing.remove(entry.path)
+            repo.index = repo.index.copy(
+                documents = repo.index.documents.filterNot { it.path == entry.path },
+            )
+            val record = RecycleEntry(id, entry.path, entry.name, entry.size, deletedAt)
+            items[id] = record
+            return record
+        }
+
+        override fun restore(entry: RecycleEntry): String? {
+            if (failRestore || entry.id !in items) return null
+            items.remove(entry.id)
+            repo.existing += entry.originalPath
+            repo.index = repo.index.copy(
+                documents = repo.index.documents + DocumentEntry(
+                    entry.originalPath,
+                    entry.name,
+                    entry.size,
+                    500L,
+                ),
+            )
+            return entry.originalPath
+        }
+
+        override fun purge(entry: RecycleEntry): Boolean {
+            if (failPurge || entry.id !in items) return false
+            items.remove(entry.id)
+            return true
+        }
+    }
+
+    private class FakeDocumentFiles(private val repo: FakeRepository, private val now: () -> Long) : DocumentFiles {
+        var appDir = ""
+        var importHandler: (String) -> FileOpResult = { FileOpResult.Failure("未设置") }
+        var textPdfHandler: (String) -> FileOpResult = { FileOpResult.Failure("未设置") }
+        var imagePdfHandler: (List<String>) -> FileOpResult = { FileOpResult.Failure("未设置") }
+        var writeHandler: ((String?, String, String) -> FileOpResult)? = null
+        var readHandler: ((String) -> String?)? = null
+        val importUris = mutableListOf<String>()
+        val textPdfUris = mutableListOf<String>()
+        val imagePdfCalls = mutableListOf<List<String>>()
+        val writes = mutableListOf<Triple<String?, String, String>>()
+        val texts = mutableMapOf<String, String>()
+
+        fun addDoc(path: String, content: String, modifiedAt: Long): DocumentEntry {
+            val name = DocumentPath.nameOf(path)
+            val entry = DocumentEntry(path, name, content.toByteArray().size.toLong(), modifiedAt)
+            repo.existing += path
+            repo.index = repo.index.copy(documents = repo.index.documents.filterNot { it.path == path } + entry)
+            texts[path] = content
+            return entry
+        }
+
+        override fun appDocumentsDir(): String = appDir
+
+        override fun importFromUri(uri: String): FileOpResult {
+            importUris += uri
+            return importHandler(uri)
+        }
+
+        override fun createTextPdf(uri: String): FileOpResult {
+            textPdfUris += uri
+            return textPdfHandler(uri)
+        }
+
+        override fun createImagePdf(uris: List<String>): FileOpResult {
+            imagePdfCalls += uris
+            return imagePdfHandler(uris)
+        }
+
+        override fun writeTextFile(path: String?, name: String, content: String): FileOpResult {
+            writes += Triple(path, name, content)
+            writeHandler?.let { return it(path, name, content) }
+            if (path != null) {
+                if (path !in texts && path !in repo.existing) return FileOpResult.Failure("无法覆盖文件")
+                texts[path] = content
+                repo.index = repo.index.copy(
+                    documents = repo.index.documents.map {
+                        if (it.path == path) it.copy(size = content.toByteArray().size.toLong(), modifiedAt = now()) else it
+                    },
+                )
+                return FileOpResult.Success(path, DocumentPath.nameOf(path))
+            }
+            val desired = DocumentNaming.ensureTextFileName(name)
+            val siblings = repo.index.documents.filter { DocumentNaming.isInside(it.path, appDir) }.map { it.name }
+            val unique = DocumentNaming.uniqueName(desired, siblings)
+            val target = "$appDir/$unique"
+            val entry = addDoc(target, content, now())
+            return FileOpResult.Success(entry.path, entry.name)
+        }
+
+        override fun readPlainText(path: String): String? {
+            readHandler?.let { return it(path) }
+            return texts[path]
+        }
+    }
+
+    private fun newViewModel(
+        repository: FakeRepository = FakeRepository(),
+        recents: FakeRecentStore = FakeRecentStore(),
+        positions: FakePositionStore = FakePositionStore(),
+        recycleBin: FakeRecycleBin = FakeRecycleBin(repository),
+        recycleStore: FakeRecycleStore = FakeRecycleStore(),
+        files: FakeDocumentFiles = FakeDocumentFiles(repository) { 1_000L },
+        now: () -> Long = { 1_000L },
+    ): DocumentsViewModel = DocumentsViewModel(
+        repository = repository,
+        recentStore = recents,
+        settingsStore = FakeSettingsStore(),
+        positionStore = positions,
+        io = Dispatchers.Unconfined,
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        now = now,
+        searchDebounceMs = 0L,
+        recycleBin = recycleBin,
+        recycleStore = recycleStore,
+        documentFiles = files,
+    )
+
+    private fun doc(name: String, size: Long = 100, modifiedAt: Long = 0, dir: String = ""): DocumentEntry =
+        DocumentEntry(
+            path = "$root/${if (dir.isEmpty()) "" else "$dir/"}$name",
+            name = name,
+            size = size,
+            modifiedAt = modifiedAt,
+        )
+
+    @Test
+    fun derivesCategoryChipsDateGroupsSourcesAndCreatedDocs() {
+        val now = millis(2026, 12, 29)
+        val repo = FakeRepository()
+        val tToday = millis(2026, 12, 29, 9)
+        val tYesterday = millis(2026, 12, 28, 9)
+        val tDec10 = millis(2026, 12, 10, 9)
+        repo.publish(
+            listOf(
+                doc("report.pdf", modifiedAt = tToday),
+                doc("a.pdf", modifiedAt = tDec10, dir = "Download"),
+                doc("w.docx", modifiedAt = tYesterday, dir = "Tencent/MicroMsg/Download"),
+                doc("n2.txt", modifiedAt = tDec10, dir = "Documents/我的文档"),
+                doc("n1.txt", modifiedAt = tToday, dir = "Documents/我的文档"),
+                doc("n3.md", modifiedAt = tYesterday, dir = "Documents/我的文档"),
+                doc("n4.txt", modifiedAt = tDec10, dir = "Documents/我的文档"),
+                doc("sys.txt", modifiedAt = tDec10, dir = "Documents"),
+            ),
+        )
+        val vm = newViewModel(repository = repo, now = { now })
+        vm.refreshAccess()
+
+        val state = vm.state.value
+        assertEquals(HomeTab.RECENT, state.tab)
+        assertEquals(TypeCategory.ALL, state.category)
+        assertEquals(
+            listOf(TypeCategory.ALL, TypeCategory.DOC, TypeCategory.PDF, TypeCategory.TXT),
+            state.availableCategories,
+        )
+        assertEquals(8, state.categoryDocs.size)
+        assertEquals(listOf("今天", "昨天", "12月10日"), state.dateGroups.map { it.label })
+        assertEquals("今天 | 2项", com.zenkit.documents.domain.DocumentDateGroups.headerText(state.dateGroups[0]))
+        assertEquals(3, state.createdDocs.size)
+        assertEquals(listOf("n1.txt", "n3.md", "n2.txt"), state.createdDocs.map { it.name })
+
+        val sourceLabels = state.sourceGroups.map { it.label }
+        assertEquals(listOf("下载", "微信", "文档", "我的文档", "其他"), sourceLabels)
+        assertEquals(1, state.sourceGroups[0].documents.size)
+
+        vm.setCategory(TypeCategory.PDF)
+        assertEquals(listOf("report.pdf", "a.pdf"), vm.state.value.categoryDocs.map { it.name })
+        assertEquals(listOf("今天", "12月10日"), vm.state.value.dateGroups.map { it.label })
+        assertEquals(listOf(TypeCategory.ALL, TypeCategory.DOC, TypeCategory.PDF, TypeCategory.TXT), vm.state.value.availableCategories)
+
+        val key = vm.state.value.dateGroups[0].key
+        assertFalse(key in vm.state.value.collapsedDateKeys)
+        vm.toggleDateGroup(key)
+        assertTrue(key in vm.state.value.collapsedDateKeys)
+        vm.toggleDateGroup(key)
+        assertFalse(key in vm.state.value.collapsedDateKeys)
+
+        vm.selectTab(HomeTab.MANAGE)
+        assertEquals(HomeTab.MANAGE, vm.state.value.tab)
+        vm.selectTab(HomeTab.MANAGE)
+        assertEquals(HomeTab.MANAGE, vm.state.value.tab)
+    }
+
+    @Test
+    fun searchRouteFiltersByCategoryAndQueryAndResetsOnCancel() {
+        val repo = FakeRepository()
+        repo.publish(
+            listOf(
+                doc("Annual_Report.pdf", modifiedAt = 300),
+                doc("report_notes.txt", modifiedAt = 200),
+                doc("other.docx", modifiedAt = 100),
+            ),
+        )
+        val vm = newViewModel(repository = repo)
+        vm.refreshAccess()
+        vm.setCategory(TypeCategory.PDF)
+
+        vm.openSearch()
+        assertEquals(Route.Search, vm.state.value.route)
+        assertEquals("", vm.state.value.query)
+        assertEquals(TypeCategory.ALL, vm.state.value.category)
+        assertEquals(3, vm.state.value.searchResults.size)
+
+        vm.onQueryChange("report")
+        assertEquals(listOf("Annual_Report.pdf", "report_notes.txt"), vm.state.value.searchResults.map { it.name })
+
+        vm.setCategory(TypeCategory.TXT)
+        assertEquals(listOf("report_notes.txt"), vm.state.value.searchResults.map { it.name })
+
+        vm.cancelSearch()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertEquals("", vm.state.value.query)
+        assertEquals(listOf("report_notes.txt"), vm.state.value.searchResults.map { it.name })
+
+        vm.openSearch()
+        vm.onQueryChange("annual")
+        assertEquals(listOf("Annual_Report.pdf"), vm.state.value.searchResults.map { it.name })
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertEquals("", vm.state.value.query)
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+    }
+
+    @Test
+    fun newTextEditorSavesIntoAppDirectoryWithUniqueNames() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }.apply { appDir = this@RedesignViewModelTest.appDir }
+        val nowList = mutableListOf(1_000L)
+        val vm = newViewModel(repository = repo, files = files, now = { nowList.first() })
+        vm.refreshAccess()
+
+        vm.openNewText()
+        assertEquals(Route.Editor, vm.state.value.route)
+        assertEquals("新建文本", vm.state.value.editor?.title)
+        assertEquals("", vm.state.value.editor?.content)
+        assertNull(vm.state.value.editor?.path)
+
+        vm.onEditorTitleChange("会议纪要")
+        vm.onEditorContentChange("第一行\n第二行")
+        nowList[0] = 2_000L
+        vm.saveEditor()
+
+        assertEquals(Route.Home, vm.state.value.route)
+        assertNull(vm.state.value.editor)
+        assertEquals("已保存：会议纪要.txt", vm.state.value.message)
+        assertEquals(Triple(null, "会议纪要", "第一行\n第二行"), files.writes.last())
+        val savedPath = "$appDir/会议纪要.txt"
+        assertTrue(savedPath in repo.existing)
+        assertEquals(1, vm.state.value.createdDocs.size)
+        assertEquals("会议纪要.txt", vm.state.value.createdDocs.first().name)
+        assertTrue(vm.state.value.documents.any { it.path == savedPath })
+
+        // 同名再建：自动追加 (1)
+        vm.openNewText()
+        vm.onEditorTitleChange("会议纪要")
+        vm.onEditorContentChange("第二份")
+        vm.saveEditor()
+        assertEquals("已保存：会议纪要 (1).txt", vm.state.value.message)
+        assertTrue("$appDir/会议纪要 (1).txt" in repo.existing)
+
+        // 标题留空回退为「新建文本.txt」
+        vm.openNewText()
+        vm.onEditorTitleChange("")
+        vm.onEditorContentChange("内容")
+        vm.saveEditor()
+        assertEquals("已保存：新建文本.txt", vm.state.value.message)
+    }
+
+    @Test
+    fun editorOpensExistingTextAndOverwritesOnSave() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 9_000L }.apply { appDir = this@RedesignViewModelTest.appDir }
+        val path = "$appDir/notes.txt"
+        files.addDoc(path, "旧内容", 500L)
+        repo.publish(listOf(doc("a.pdf", modifiedAt = 100), doc("notes.txt", modifiedAt = 500L, dir = "Documents/我的文档")))
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.openEditorFor(doc("a.pdf", modifiedAt = 100))
+        assertEquals(Route.Home, vm.state.value.route)
+        assertEquals("仅支持编辑纯文本文件", vm.state.value.message)
+        vm.consumeMessage()
+
+        val entry = repo.index.documents.first { it.name == "notes.txt" }
+        vm.openEditorFor(entry)
+        assertEquals(Route.Editor, vm.state.value.route)
+        assertEquals(path, vm.state.value.editor?.path)
+        assertEquals("notes.txt", vm.state.value.editor?.title)
+        assertEquals("旧内容", vm.state.value.editor?.content)
+        assertFalse(vm.state.value.editor?.loading ?: true)
+
+        vm.onEditorContentChange("新内容")
+        vm.saveEditor()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertEquals("已保存：notes.txt", vm.state.value.message)
+        assertEquals(Triple(path, "notes.txt", "新内容"), files.writes.last())
+        assertEquals("新内容", files.texts[path])
+
+        // 读取失败：提示并回首页
+        files.readHandler = { null }
+        vm.openEditorFor(entry)
+        assertEquals(Route.Home, vm.state.value.route)
+        assertNull(vm.state.value.editor)
+        assertEquals("无法打开文件：notes.txt", vm.state.value.message)
+    }
+
+    @Test
+    fun editorSaveFailureKeepsEditorAndShowsMessage() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }.apply { appDir = this@RedesignViewModelTest.appDir }
+        files.writeHandler = { _, _, _ -> FileOpResult.Failure("保存失败，请检查存储空间后重试") }
+        val vm = newViewModel(repository = repo, files = files)
+
+        vm.openNewText()
+        vm.onEditorContentChange("x")
+        vm.saveEditor()
+        assertEquals(Route.Editor, vm.state.value.route)
+        assertEquals("保存失败，请检查存储空间后重试", vm.state.value.message)
+        assertFalse(vm.state.value.editor?.saving ?: true)
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertNull(vm.state.value.editor)
+    }
+
+    @Test
+    fun deleteRestorePurgeAndClearRecycleBin() {
+        val repo = FakeRepository()
+        val recents = FakeRecentStore(listOf(RecentEntry("$root/Download/a.pdf", 50L)))
+        val positions = FakePositionStore(listOf(ReadingPosition("$root/Download/a.pdf", page = 2, scroll = 0)))
+        val store = FakeRecycleStore()
+        val bin = FakeRecycleBin(repo)
+        val vm = newViewModel(
+            repository = repo,
+            recents = recents,
+            positions = positions,
+            recycleBin = bin,
+            recycleStore = store,
+            now = { 7_000L },
+        )
+        val a = doc("a.pdf", size = 10, modifiedAt = 300, dir = "Download")
+        val b = doc("b.txt", size = 20, modifiedAt = 200)
+        repo.publish(listOf(a, b))
+        vm.refreshAccess()
+        assertEquals(1, vm.state.value.recentDocs.size)
+
+        vm.deleteDocument(a)
+        val record = vm.state.value.recycle.single()
+        assertEquals("a.pdf", record.name)
+        assertEquals(a.path, record.originalPath)
+        assertEquals(7_000L, record.deletedAt)
+        assertEquals("已移入回收站：a.pdf", vm.state.value.message)
+        assertEquals(listOf(record), store.stored)
+        assertEquals(listOf("b.txt"), vm.state.value.documents.map { it.name })
+        assertTrue(vm.state.value.recentDocs.isEmpty())
+        assertEquals(emptyList(), recents.stored)
+        assertEquals(emptyList(), positions.stored)
+        assertTrue(vm.state.value.dateGroups.flatMap { it.documents }.none { it.name == "a.pdf" })
+
+        vm.restoreRecycle(record.id)
+        assertEquals(emptyList(), vm.state.value.recycle)
+        assertEquals(emptyList(), store.stored)
+        assertEquals("已恢复：a.pdf", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.name == "a.pdf" })
+
+        // 再次删除后彻底删除
+        val again = vm.state.value.documents.first { it.name == "a.pdf" }
+        vm.deleteDocument(again)
+        val record2 = vm.state.value.recycle.single()
+        vm.purgeRecycle(record2.id)
+        assertEquals(emptyList(), vm.state.value.recycle)
+        assertEquals("已彻底删除：a.pdf", vm.state.value.message)
+        assertTrue(bin.items.isEmpty())
+
+        // 清空回收站
+        val remaining = vm.state.value.documents.toList()
+        for (d in remaining) vm.deleteDocument(d)
+        assertEquals(1, vm.state.value.recycle.size)
+        vm.clearRecycle()
+        assertEquals(emptyList(), vm.state.value.recycle)
+        assertEquals("回收站已清空", vm.state.value.message)
+    }
+
+    @Test
+    fun recycleBinFailurePathsKeepStateConsistent() {
+        val repo = FakeRepository()
+        val bin = FakeRecycleBin(repo)
+        val store = FakeRecycleStore()
+        val vm = newViewModel(repository = repo, recycleBin = bin, recycleStore = store)
+        val a = doc("a.pdf", size = 10, modifiedAt = 300, dir = "Download")
+        repo.publish(listOf(a))
+        vm.refreshAccess()
+
+        bin.failMove = true
+        vm.deleteDocument(a)
+        assertEquals("移入回收站失败：a.pdf", vm.state.value.message)
+        assertEquals(1, vm.state.value.documents.size)
+        assertTrue(vm.state.value.recycle.isEmpty())
+
+        bin.failMove = false
+        vm.deleteDocument(a)
+        val record = vm.state.value.recycle.single()
+        bin.failRestore = true
+        vm.restoreRecycle(record.id)
+        assertEquals("恢复失败：a.pdf", vm.state.value.message)
+        assertEquals(1, vm.state.value.recycle.size)
+
+        bin.failPurge = true
+        vm.purgeRecycle(record.id)
+        assertEquals("彻底删除失败：a.pdf", vm.state.value.message)
+        assertEquals(1, vm.state.value.recycle.size)
+
+        vm.clearRecycle()
+        assertEquals("部分文件未能删除", vm.state.value.message)
+        assertEquals(1, vm.state.value.recycle.size)
+    }
+
+    @Test
+    fun initLoadsStoredRecycleEntries() {
+        val repo = FakeRepository()
+        val stored = listOf(RecycleEntry("item_1", "$root/a.pdf", "a.pdf", 10L, 5L))
+        val vm = newViewModel(repository = repo, recycleStore = FakeRecycleStore(stored))
+        assertEquals(stored, vm.state.value.recycle)
+    }
+
+    @Test
+    fun importAndConvertToolsReportSuccessAndFailure() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 3_000L }.apply { appDir = this@RedesignViewModelTest.appDir }
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+        val scanBefore = repo.scanCalls
+
+        files.importHandler = { uri ->
+            val entry = files.addDoc("$appDir/imported.pdf", "pdf", 3_000L)
+            FileOpResult.Success(entry.path, entry.name)
+        }
+        vm.importDocument("content://test/imported")
+        assertEquals(listOf("content://test/imported"), files.importUris)
+        assertEquals("已导入：imported.pdf", vm.state.value.message)
+        assertTrue(repo.scanCalls > scanBefore)
+        assertTrue(vm.state.value.documents.any { it.name == "imported.pdf" })
+
+        files.importHandler = { FileOpResult.Failure("不支持的文档类型：x.bin") }
+        vm.importDocument("content://test/x.bin")
+        assertEquals("不支持的文档类型：x.bin", vm.state.value.message)
+
+        files.textPdfHandler = { uri ->
+            val entry = files.addDoc("$appDir/note.pdf", "pdf", 3_000L)
+            FileOpResult.Success(entry.path, entry.name)
+        }
+        vm.convertTextToPdf("content://test/note.md")
+        assertEquals(listOf("content://test/note.md"), files.textPdfUris)
+        assertEquals("已生成 PDF：note.pdf（我的文档）", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.name == "note.pdf" })
+
+        files.textPdfHandler = { FileOpResult.Failure("仅支持文本或 Markdown 文件（txt / md 等）") }
+        vm.convertTextToPdf("content://test/a.png")
+        assertEquals("仅支持文本或 Markdown 文件（txt / md 等）", vm.state.value.message)
+
+        vm.convertImagesToPdf(emptyList())
+        assertTrue(files.imagePdfCalls.isEmpty())
+
+        files.imagePdfHandler = { uris ->
+            val entry = files.addDoc("$appDir/图片转PDF.pdf", "pdf", 3_000L)
+            FileOpResult.Success(entry.path, entry.name)
+        }
+        vm.convertImagesToPdf(listOf("content://img/1", "content://img/2"))
+        assertEquals(listOf(listOf("content://img/1", "content://img/2")), files.imagePdfCalls)
+        assertEquals("已生成 PDF：图片转PDF.pdf（我的文档）", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.name == "图片转PDF.pdf" })
+
+        files.imagePdfHandler = { FileOpResult.Failure("无法读取所选图片") }
+        vm.convertImagesToPdf(listOf("content://img/bad"))
+        assertEquals("无法读取所选图片", vm.state.value.message)
+    }
+
+    @Test
+    fun routeHelpersNavigateAndReturnHome() {
+        val repo = FakeRepository()
+        repo.publish(listOf(doc("a.txt", modifiedAt = 100, dir = "Download")))
+        val vm = newViewModel(repository = repo)
+        vm.refreshAccess()
+        val entry = vm.state.value.documents.single()
+
+        vm.showInfo(entry)
+        assertEquals(entry, vm.state.value.infoEntry)
+        vm.dismissInfo()
+        assertNull(vm.state.value.infoEntry)
+
+        vm.openAbout()
+        assertEquals(Route.About, vm.state.value.route)
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+
+        vm.openSource("download")
+        assertEquals(Route.Source("download"), vm.state.value.route)
+        assertEquals(entry, vm.state.value.sourceGroups.first { it.key == "download" }.documents.single())
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+
+        vm.openRecycleBin()
+        assertEquals(Route.RecycleBin, vm.state.value.route)
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+
+        // 删除当前信息面板中展示的文档时一并关闭信息面板
+        vm.showInfo(entry)
+        vm.deleteDocument(entry)
+        assertNull(vm.state.value.infoEntry)
+        assertEquals(Route.Home, vm.state.value.route)
+
+        // back 在首页是空操作
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+    }
+}

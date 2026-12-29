@@ -7,12 +7,19 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.documents.data.AppContainer
 import com.zenkit.documents.domain.CategoryFilter
+import com.zenkit.documents.domain.DateGroup
+import com.zenkit.documents.domain.DocumentDateGroups
 import com.zenkit.documents.domain.DocumentEntry
+import com.zenkit.documents.domain.DocumentFiles
 import com.zenkit.documents.domain.DocumentIndex
 import com.zenkit.documents.domain.DocumentKind
+import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.DocumentRepository
+import com.zenkit.documents.domain.DocumentSearch
 import com.zenkit.documents.domain.DocumentSorter
+import com.zenkit.documents.domain.DocumentSourceGroups
+import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
@@ -26,12 +33,21 @@ import com.zenkit.documents.domain.ReadingPositionStore
 import com.zenkit.documents.domain.RecentEntry
 import com.zenkit.documents.domain.RecentList
 import com.zenkit.documents.domain.RecentStore
+import com.zenkit.documents.domain.RecycleBin
+import com.zenkit.documents.domain.RecycleEntry
+import com.zenkit.documents.domain.RecycleList
+import com.zenkit.documents.domain.RecycleStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
+import com.zenkit.documents.domain.SourceGroup
 import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
+import com.zenkit.documents.domain.TypeCategory
+import com.zenkit.documents.domain.UnsupportedDocumentFiles
 import com.zenkit.documents.domain.UnsupportedReason
+import com.zenkit.documents.domain.UnsupportedRecycleBin
+import com.zenkit.documents.domain.InMemoryRecycleStore
 import com.zenkit.documents.domain.ViewMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -47,12 +63,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** 应用内页面路由：首页、文本 / Markdown / Word 阅读器、PDF 阅读器。 */
+/** 应用内页面路由：首页（三 Tab 外壳）、搜索、关于、来源、回收站、文本编辑、阅读器。 */
 sealed interface Route {
     data object Home : Route
+    data object Search : Route
+    data object About : Route
+    data class Source(val sourceKey: String) : Route
+    data object RecycleBin : Route
+    data object Editor : Route
     data class Reader(val path: String) : Route
     data class PdfReader(val path: String) : Route
 }
+
+/** 首页底部胶囊 Tab 的三段。 */
+enum class HomeTab(val label: String) {
+    RECENT("最近"),
+    TOOLS("工具"),
+    MANAGE("管理"),
+}
+
+/** 应用内文本编辑器状态：[path] 为 null 表示新建；否则覆盖保存已有文本文件。 */
+data class EditorState(
+    val path: String? = null,
+    val title: String = DocumentNaming.UNTITLED_TEXT,
+    val content: String = "",
+    val saving: Boolean = false,
+    val loading: Boolean = false,
+)
 
 /** 最近打开的一条文档：已与扫描索引或磁盘状态对齐后的展示数据。 */
 data class RecentDocument(
@@ -131,6 +168,26 @@ data class DocumentsUiState(
     val settingsOpen: Boolean = false,
     val infoEntry: DocumentEntry? = null,
     val message: String? = null,
+    // ---------- 新版三 Tab 首页 / 搜索 / 管理 / 工具 / 回收站 / 编辑器状态 ----------
+    val tab: HomeTab = HomeTab.RECENT,
+    /** 「最近」页类型 chip 当前选中项。 */
+    val category: TypeCategory = TypeCategory.ALL,
+    /** 已折叠的日期分组 key（[DateGroup.key]）。 */
+    val collapsedDateKeys: Set<String> = emptySet(),
+    /** 当前类型 chip 过滤后的文档（按修改时间倒序）。 */
+    val categoryDocs: List<DocumentEntry> = emptyList(),
+    /** 「最近」页按日期分组后的展示数据。 */
+    val dateGroups: List<DateGroup> = emptyList(),
+    /** 实际可用的类型 chip（全部 + 当前索引里真实存在的类型）。 */
+    val availableCategories: List<TypeCategory> = listOf(TypeCategory.ALL),
+    /** 搜索页结果：当前类型 chip + 关键词过滤后按修改时间倒序。 */
+    val searchResults: List<DocumentEntry> = emptyList(),
+    /** 「管理」页按来源目录归组。 */
+    val sourceGroups: List<SourceGroup> = emptyList(),
+    /** 「我创建的文档」卡片展示的最近 3 个文档（位于应用文档目录内）。 */
+    val createdDocs: List<DocumentEntry> = emptyList(),
+    val recycle: List<RecycleEntry> = emptyList(),
+    val editor: EditorState? = null,
 )
 
 /**
@@ -146,6 +203,9 @@ class DocumentsViewModel(
     scope: CoroutineScope? = null,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val searchDebounceMs: Long = 300L,
+    private val recycleBin: RecycleBin = UnsupportedRecycleBin,
+    private val recycleStore: RecycleStore = InMemoryRecycleStore(),
+    private val documentFiles: DocumentFiles = UnsupportedDocumentFiles,
 ) : ViewModel() {
 
     private val workScope: CoroutineScope = scope ?: viewModelScope
@@ -178,7 +238,8 @@ class DocumentsViewModel(
         }
         positions = positionStore.load()
         val storedRecents = recentStore.load()
-        _state.update { it.copy(recents = storedRecents) }
+        val storedRecycle = recycleStore.load()
+        _state.update { it.copy(recents = storedRecents, recycle = storedRecycle) }
         refreshRecentDocs()
     }
 
@@ -348,10 +409,15 @@ class DocumentsViewModel(
     }
 
     fun back() {
-        if (_state.value.route == Route.Home) return
+        val route = _state.value.route
+        if (route == Route.Home) return
         readerJob?.cancel()
         searchJob?.cancel()
-        _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null) }
+        when (route) {
+            Route.Search -> _state.update { derive(it.copy(route = Route.Home, query = "")) }
+            Route.Editor -> _state.update { it.copy(route = Route.Home, editor = null) }
+            else -> _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null) }
+        }
     }
 
     // ---------- 手动切换文本编码 ----------
@@ -496,6 +562,282 @@ class DocumentsViewModel(
         _state.update { it.copy(message = null) }
     }
 
+    // ---------- 新版首页：Tab、类型 chip、日期分组 ----------
+
+    fun selectTab(tab: HomeTab) {
+        if (_state.value.tab == tab) return
+        _state.update { it.copy(tab = tab) }
+    }
+
+    fun setCategory(category: TypeCategory) {
+        if (_state.value.category == category) return
+        _state.update { derive(it.copy(category = category)) }
+    }
+
+    fun toggleDateGroup(key: String) {
+        _state.update { s ->
+            val collapsed = s.collapsedDateKeys
+            s.copy(
+                collapsedDateKeys = if (key in collapsed) collapsed - key else collapsed + key,
+            )
+        }
+    }
+
+    // ---------- 新版页面路由：搜索 / 关于 / 来源 / 回收站 ----------
+
+    fun openSearch() {
+        _state.update { derive(it.copy(route = Route.Search, query = "", category = TypeCategory.ALL)) }
+    }
+
+    fun cancelSearch() {
+        if (_state.value.route != Route.Search) return
+        _state.update { derive(it.copy(route = Route.Home, query = "")) }
+    }
+
+    fun openAbout() {
+        _state.update { it.copy(route = Route.About) }
+    }
+
+    fun openSource(sourceKey: String) {
+        _state.update { it.copy(route = Route.Source(sourceKey)) }
+    }
+
+    fun openRecycleBin() {
+        _state.update { it.copy(route = Route.RecycleBin) }
+    }
+
+    // ---------- 新建 / 编辑 TXT 与导入 ----------
+
+    fun openNewText() {
+        _state.update {
+            it.copy(
+                route = Route.Editor,
+                editor = EditorState(
+                    path = null,
+                    title = DocumentNaming.UNTITLED_TEXT,
+                    content = "",
+                ),
+            )
+        }
+    }
+
+    /** 打开已有纯文本文件进行编辑；非 TXT 直接提示，读取失败回首页。 */
+    fun openEditorFor(entry: DocumentEntry) {
+        if (entry.kind != DocumentKind.TEXT) {
+            _state.update { it.copy(message = "仅支持编辑纯文本文件") }
+            return
+        }
+        _state.update {
+            it.copy(
+                route = Route.Editor,
+                editor = EditorState(
+                    path = entry.path,
+                    title = entry.name,
+                    content = "",
+                    loading = true,
+                ),
+            )
+        }
+        workScope.launch {
+            val text = withContext(io) { documentFiles.readPlainText(entry.path) }
+            if (!isActive) return@launch
+            _state.update { s ->
+                val editor = s.editor
+                if (s.route == Route.Editor && editor != null && editor.path == entry.path) {
+                    if (text == null) {
+                        s.copy(editor = null, route = Route.Home, message = "无法打开文件：${entry.name}")
+                    } else {
+                        s.copy(editor = editor.copy(content = text, loading = false))
+                    }
+                } else {
+                    s
+                }
+            }
+        }
+    }
+
+    fun onEditorTitleChange(title: String) {
+        _state.update { s -> s.copy(editor = s.editor?.copy(title = title)) }
+    }
+
+    fun onEditorContentChange(content: String) {
+        _state.update { s -> s.copy(editor = s.editor?.copy(content = content)) }
+    }
+
+    /** 保存编辑器内容：新建则写入应用文档目录（自动补 .txt、重名加序号），已有文件直接覆盖。 */
+    fun saveEditor() {
+        val editor = _state.value.editor ?: return
+        if (editor.saving) return
+        _state.update { s -> s.copy(editor = s.editor?.copy(saving = true)) }
+        workScope.launch {
+            val result = withContext(io) {
+                documentFiles.writeTextFile(editor.path, editor.title, editor.content)
+            }
+            if (!isActive) return@launch
+            when (result) {
+                is FileOpResult.Success -> {
+                    _state.update { s ->
+                        derive(
+                            s.copy(
+                                route = Route.Home,
+                                editor = null,
+                                infoEntry = null,
+                                message = "已保存：${result.name}",
+                            ),
+                        )
+                    }
+                    ensureIndex(force = true)
+                }
+
+                is FileOpResult.Failure -> _state.update { s ->
+                    s.copy(editor = s.editor?.copy(saving = false), message = result.message)
+                }
+            }
+        }
+    }
+
+    /** 从系统文件选择器导入到应用文档目录。 */
+    fun importDocument(uri: String) {
+        workScope.launch {
+            val result = withContext(io) { documentFiles.importFromUri(uri) }
+            if (!isActive) return@launch
+            when (result) {
+                is FileOpResult.Success -> {
+                    _state.update { it.copy(message = "已导入：${result.name}") }
+                    ensureIndex(force = true)
+                }
+
+                is FileOpResult.Failure -> _state.update { it.copy(message = result.message) }
+            }
+        }
+    }
+
+    // ---------- 离线工具：文本 / Markdown 转 PDF、图片转 PDF ----------
+
+    fun convertTextToPdf(uri: String) {
+        workScope.launch {
+            val result = withContext(io) { documentFiles.createTextPdf(uri) }
+            if (!isActive) return@launch
+            when (result) {
+                is FileOpResult.Success -> {
+                    _state.update { it.copy(message = "已生成 PDF：${result.name}（我的文档）") }
+                    ensureIndex(force = true)
+                }
+
+                is FileOpResult.Failure -> _state.update { it.copy(message = result.message) }
+            }
+        }
+    }
+
+    fun convertImagesToPdf(uris: List<String>) {
+        if (uris.isEmpty()) return
+        workScope.launch {
+            val result = withContext(io) { documentFiles.createImagePdf(uris) }
+            if (!isActive) return@launch
+            when (result) {
+                is FileOpResult.Success -> {
+                    _state.update { it.copy(message = "已生成 PDF：${result.name}（我的文档）") }
+                    ensureIndex(force = true)
+                }
+
+                is FileOpResult.Failure -> _state.update { it.copy(message = result.message) }
+            }
+        }
+    }
+
+    // ---------- 删除进回收站 / 恢复 / 彻底删除 ----------
+
+    /** 将文档移入回收站：同步从索引与最近记录 / 阅读位置里移除，并触发重扫对齐磁盘。 */
+    fun deleteDocument(entry: DocumentEntry) {
+        val deletedAt = now()
+        workScope.launch {
+            val record = withContext(io) { recycleBin.moveToRecycle(entry, deletedAt) }
+            if (!isActive) return@launch
+            if (record == null) {
+                _state.update { it.copy(message = "移入回收站失败：${entry.name}") }
+                return@launch
+            }
+            val updatedRecycle = RecycleList.add(_state.value.recycle, record)
+            recycleStore.save(updatedRecycle)
+            val s0 = _state.value
+            val newRecents = s0.recents.filterNot { it.path == entry.path }
+            if (newRecents.size != s0.recents.size) recentStore.save(newRecents)
+            val newPositions = positions.filterNot { it.path == entry.path }
+            if (newPositions.size != positions.size) {
+                positions = newPositions
+                positionStore.save(newPositions)
+            }
+            _state.update { s ->
+                derive(
+                    s.copy(
+                        recycle = updatedRecycle,
+                        infoEntry = s.infoEntry?.takeUnless { it.path == entry.path },
+                        documents = s.documents.filterNot { it.path == entry.path },
+                        recents = newRecents,
+                        recentDocs = s.recentDocs.filterNot { it.entry.path == entry.path },
+                        reader = s.reader?.takeUnless { it.path == entry.path },
+                        route = if ((s.route as? Route.Reader)?.path == entry.path ||
+                            (s.route as? Route.PdfReader)?.path == entry.path
+                        ) Route.Home else s.route,
+                        message = "已移入回收站：${entry.name}",
+                    ),
+                )
+            }
+            ensureIndex(force = true)
+        }
+    }
+
+    /** 从回收站恢复到原位置（重名自动追加序号）；成功后在后台重扫。 */
+    fun restoreRecycle(id: String) {
+        val record = RecycleList.find(_state.value.recycle, id) ?: return
+        workScope.launch {
+            val restoredPath = withContext(io) { recycleBin.restore(record) }
+            if (!isActive) return@launch
+            if (restoredPath == null) {
+                _state.update { it.copy(message = "恢复失败：${record.name}") }
+                return@launch
+            }
+            val updated = RecycleList.remove(_state.value.recycle, id)
+            recycleStore.save(updated)
+            val restoredName = DocumentPath.nameOf(restoredPath)
+            _state.update { it.copy(recycle = updated, message = "已恢复：$restoredName") }
+            ensureIndex(force = true)
+        }
+    }
+
+    /** 彻底删除回收站中的一条记录（不可恢复）。 */
+    fun purgeRecycle(id: String) {
+        val record = RecycleList.find(_state.value.recycle, id) ?: return
+        workScope.launch {
+            val ok = withContext(io) { recycleBin.purge(record) }
+            if (!isActive) return@launch
+            if (!ok) {
+                _state.update { it.copy(message = "彻底删除失败：${record.name}") }
+                return@launch
+            }
+            val updated = RecycleList.remove(_state.value.recycle, id)
+            recycleStore.save(updated)
+            _state.update { it.copy(recycle = updated, message = "已彻底删除：${record.name}") }
+        }
+    }
+
+    /** 清空回收站：逐条彻底删除，删除失败的文件保留在列表里。 */
+    fun clearRecycle() {
+        val entries = _state.value.recycle
+        if (entries.isEmpty()) return
+        workScope.launch {
+            val kept = withContext(io) { entries.filterNot { recycleBin.purge(it) } }
+            if (!isActive) return@launch
+            recycleStore.save(kept)
+            _state.update {
+                it.copy(
+                    recycle = kept,
+                    message = if (kept.isEmpty()) "回收站已清空" else "部分文件未能删除",
+                )
+            }
+        }
+    }
+
     // ---------- 内部工具 ----------
 
     /** 在后台读取文本类文档并解析出阅读内容；切回或打开新文档时结果自动丢弃。 */
@@ -566,16 +908,32 @@ class DocumentsViewModel(
         is TextLoadResult.Failure -> ReaderContent.Unsupported(result.reason)
     }
 
-    private fun derive(state: DocumentsUiState): DocumentsUiState = state.copy(
-        visible = DocumentSorter.visible(
-            docs = state.documents,
-            query = state.query,
-            filter = state.filter,
-            order = state.sortOrder,
-            reversed = state.sortReversed,
-        ),
-        counts = DocumentSorter.counts(state.documents),
-    )
+    private fun derive(state: DocumentsUiState): DocumentsUiState {
+        val categoryDocs = DocumentSorter.sort(
+            TypeCategory.filter(state.documents, state.category),
+            SortOrder.MODIFIED_DESC,
+        )
+        val appDir = DocumentNaming.appDir(state.storageRoot)
+        return state.copy(
+            visible = DocumentSorter.visible(
+                docs = state.documents,
+                query = state.query,
+                filter = state.filter,
+                order = state.sortOrder,
+                reversed = state.sortReversed,
+            ),
+            counts = DocumentSorter.counts(state.documents),
+            categoryDocs = categoryDocs,
+            availableCategories = TypeCategory.available(state.documents),
+            dateGroups = DocumentDateGroups.group(categoryDocs, now()),
+            searchResults = DocumentSearch.filter(categoryDocs, state.query),
+            sourceGroups = DocumentSourceGroups.group(state.documents, state.storageRoot, appDir),
+            createdDocs = state.documents
+                .filter { DocumentNaming.isInside(it.path, appDir) }
+                .sortedWith(compareByDescending<DocumentEntry> { it.modifiedAt }.thenBy { it.name.lowercase() })
+                .take(3),
+        )
+    }
 
     private fun updateSettings(transform: (DocumentsUiState) -> DocumentsUiState) {
         _state.update(transform)
@@ -651,6 +1009,9 @@ class DocumentsViewModel(
                     recentStore = container.recentStore,
                     settingsStore = container.settingsStore,
                     positionStore = container.positionStore,
+                    recycleBin = container.recycleBin,
+                    recycleStore = container.recycleStore,
+                    documentFiles = container.documentFiles,
                 )
             }
         }
