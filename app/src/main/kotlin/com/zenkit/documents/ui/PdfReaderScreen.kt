@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +64,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,16 +76,22 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.zenkit.documents.data.PdfSession
 import com.zenkit.documents.domain.DocumentPath
+import com.zenkit.documents.domain.PdfPageJump
 import com.zenkit.documents.domain.PdfSearchHit
+import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.DocumentsBackdrop
 import com.zenkit.documents.ui.components.EmptyState
 import com.zenkit.documents.ui.components.HeaderIconButton
 import com.zenkit.documents.ui.components.SearchField
+import com.zenkit.documents.ui.components.SecondaryPillButton
 import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
@@ -108,6 +121,7 @@ fun PdfReaderScreen(
     }
 
     var searchOpen by remember(path) { mutableStateOf(false) }
+    var jumpOpen by remember(path) { mutableStateOf(false) }
     val initialPage = session?.let { opened ->
         (state.resumePosition?.page ?: 0).coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
     } ?: 0
@@ -182,12 +196,125 @@ fun PdfReaderScreen(
                         PagePill(
                             current = pagerState.currentPage + 1,
                             total = current.pageCount,
+                            onClick = { jumpOpen = true },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
-                                .padding(bottom = 12.dp),
+                                .padding(bottom = 6.dp),
                         )
                     }
+                }
+            }
+        }
+    }
+
+    if (jumpOpen && session != null && session.pageCount > 0) {
+        PdfJumpDialog(
+            current = pagerState.currentPage + 1,
+            total = session.pageCount,
+            onJump = { pageIndex ->
+                jumpOpen = false
+                scope.launch { pagerState.animateScrollToPage(pageIndex) }
+            },
+            onDismiss = { jumpOpen = false },
+        )
+    }
+}
+
+/** 跳页输入弹窗：只接受 1..total 的页码，输入非法时禁用跳转并提示范围。 */
+@Composable
+private fun PdfJumpDialog(
+    current: Int,
+    total: Int,
+    onJump: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    var text by remember { mutableStateOf(current.toString()) }
+    val focusRequester = remember { FocusRequester() }
+    val target = PdfPageJump.parse(text, total)
+    val invalid = text.isNotBlank() && target == null
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = DocumentsShapes.Panel,
+            color = palette.surface,
+            border = BorderStroke(1.dp, palette.hairline),
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "跳转到页面",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.text,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "当前第 $current 页，共 $total 页",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(14.dp))
+                val outline = when {
+                    invalid -> palette.danger.copy(alpha = 0.7f)
+                    target != null -> palette.accent.copy(alpha = 0.6f)
+                    else -> palette.hairline
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(DocumentsShapes.Pill)
+                        .background(palette.surfaceAlt)
+                        .border(1.5.dp, outline, DocumentsShapes.Pill)
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    BasicTextField(
+                        value = text,
+                        onValueChange = { value ->
+                            text = value.filter { it.isDigit() || it in '\uFF10'..'\uFF19' }.take(9)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.text),
+                        cursorBrush = SolidColor(palette.accent),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Go,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onGo = { target?.let(onJump) },
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (invalid) "请输入 1 到 $total 之间的页码" else "输入页码后点击跳转",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (invalid) palette.danger else palette.muted,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SecondaryPillButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AccentPillButton(
+                        text = "跳转",
+                        onClick = { target?.let(onJump) },
+                        enabled = target != null,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -568,28 +695,42 @@ private fun ZoomablePage(
 private fun PagePill(
     current: Int,
     total: Int,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
-    Surface(
-        modifier = modifier,
-        shape = DocumentsShapes.Pill,
-        color = palette.surfaceHigh,
-        border = BorderStroke(1.dp, palette.hairline),
-        shadowElevation = 4.dp,
+    val fontScale = LocalDensity.current.fontScale
+    Box(
+        modifier = modifier
+            .heightIn(min = scaledHeightDp(48, fontScale).dp)
+            .clip(DocumentsShapes.Pill)
+            .pressClickable(
+                role = Role.Button,
+                pressedScale = 0.94f,
+                onClickLabel = "跳转到页面",
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        AnimatedContent(
-            targetState = "$current / $total",
-            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
-            label = "pagePill",
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-        ) { label ->
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.text,
-                maxLines = 1,
-            )
+        Surface(
+            shape = DocumentsShapes.Pill,
+            color = palette.surfaceHigh,
+            border = BorderStroke(1.dp, palette.hairline),
+            shadowElevation = 4.dp,
+        ) {
+            AnimatedContent(
+                targetState = "$current / $total",
+                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+                label = "pagePill",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            ) { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.text,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
