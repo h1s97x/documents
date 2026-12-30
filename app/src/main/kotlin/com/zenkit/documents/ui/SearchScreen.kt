@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.zenkit.documents.domain.DocSizeFormat
+import com.zenkit.documents.domain.DocTimeFormat
 import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.SearchHighlighter
 import com.zenkit.documents.domain.TypeCategory

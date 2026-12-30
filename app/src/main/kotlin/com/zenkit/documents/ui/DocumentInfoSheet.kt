@@ -47,6 +47,7 @@ import com.zenkit.documents.domain.DocumentInfo
 import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.domain.DocumentMutations
 import com.zenkit.documents.domain.DocumentPath
+import com.zenkit.documents.domain.RenameCheck
 import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocumentBadge
 import com.zenkit.documents.ui.components.SecondaryPillButton
@@ -365,8 +366,8 @@ private fun RenameDialog(
                         text = "保存",
                         onClick = {
                             when (val check = DocumentMutations.renamedName(entry.name, input)) {
-                                is DocumentMutations.RenameCheck.Ok -> onConfirm(check.name)
-                                is DocumentMutations.RenameCheck.Invalid -> error = check.message
+                                is RenameCheck.Ok -> onConfirm(check.name)
+                                is RenameCheck.Invalid -> error = check.message
                             }
                         },
                         modifier = Modifier.weight(1f),

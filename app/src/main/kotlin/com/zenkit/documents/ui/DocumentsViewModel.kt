@@ -46,6 +46,7 @@ import com.zenkit.documents.domain.RecycleBin
 import com.zenkit.documents.domain.RecycleEntry
 import com.zenkit.documents.domain.RecycleList
 import com.zenkit.documents.domain.RecycleStore
+import com.zenkit.documents.domain.RenameCheck
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.SourceGroup
@@ -994,11 +995,11 @@ class DocumentsViewModel(
             return
         }
         val newName = when (val check = DocumentMutations.renamedName(entry.name, input)) {
-            is DocumentMutations.RenameCheck.Invalid -> {
+            is RenameCheck.Invalid -> {
                 _state.update { it.copy(message = check.message) }
                 return
             }
-            is DocumentMutations.RenameCheck.Ok -> check.name
+            is RenameCheck.Ok -> check.name
         }
         if (!renameInFlight.add(entry.path)) return
         workScope.launch {
