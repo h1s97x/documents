@@ -35,7 +35,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -46,9 +49,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +72,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -83,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.zenkit.documents.data.PdfSession
 import com.zenkit.documents.domain.DocumentPath
+import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.PdfPageJump
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.ui.components.AccentPillButton
@@ -122,6 +130,7 @@ fun PdfReaderScreen(
 
     var searchOpen by remember(path) { mutableStateOf(false) }
     var jumpOpen by remember(path) { mutableStateOf(false) }
+    var outlineOpen by remember(path) { mutableStateOf(false) }
     val initialPage = session?.let { opened ->
         (state.resumePosition?.page ?: 0).coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
     } ?: 0
@@ -144,6 +153,7 @@ fun PdfReaderScreen(
                 title = title,
                 searchOpen = searchOpen,
                 onBack = viewModel::back,
+                onOutline = { outlineOpen = true },
                 onInfo = { viewModel.showInfoForPath(path) },
                 onToggleSearch = {
                     searchOpen = !searchOpen
@@ -217,6 +227,21 @@ fun PdfReaderScreen(
                 scope.launch { pagerState.animateScrollToPage(pageIndex) }
             },
             onDismiss = { jumpOpen = false },
+        )
+    }
+
+    if (outlineOpen && session != null && session.pageCount > 0) {
+        PdfOutlineSheet(
+            outline = state.pdfOutline,
+            session = session,
+            currentPage = pagerState.currentPage,
+            onJump = { pageIndex ->
+                outlineOpen = false
+                scope.launch {
+                    pagerState.animateScrollToPage(pageIndex.coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0)))
+                }
+            },
+            onDismiss = { outlineOpen = false },
         )
     }
 }
@@ -326,6 +351,7 @@ private fun PdfTopBar(
     title: String,
     searchOpen: Boolean,
     onBack: () -> Unit,
+    onOutline: () -> Unit,
     onInfo: () -> Unit,
     onToggleSearch: () -> Unit,
 ) {
@@ -358,19 +384,214 @@ private fun PdfTopBar(
                 maxLines = 1,
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
+        HeaderIconButton(
+            icon = DocIconKind.List,
+            contentDescription = "目录与页面缩略图",
+            onClick = onOutline,
+        )
+        Spacer(Modifier.width(4.dp))
         HeaderIconButton(
             icon = DocIconKind.Info,
             contentDescription = "文件信息",
             onClick = onInfo,
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         HeaderIconButton(
             icon = DocIconKind.Search,
             contentDescription = if (searchOpen) "关闭搜索" else "搜索 PDF 内容",
             onClick = onToggleSearch,
             tint = if (searchOpen) palette.onAccent else palette.text,
             background = if (searchOpen) palette.accent else palette.surfaceHigh,
+        )
+    }
+}
+
+/** 目录与页面缩略图弹层：有 PDF 大纲时按层级列出并跳转，没有目录时降级为页面缩略图网格。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PdfOutlineSheet(
+    outline: List<PdfOutlineItem>,
+    session: PdfSession,
+    currentPage: Int,
+    onJump: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surface,
+        contentColor = palette.text,
+        scrimColor = palette.scrim,
+        shape = DocumentsShapes.Sheet,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(DocumentsShapes.Pill)
+                    .background(palette.muted.copy(alpha = 0.35f)),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 16.dp),
+        ) {
+            Text(
+                text = "目录",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.text,
+            )
+            Spacer(Modifier.height(4.dp))
+            if (outline.isNotEmpty()) {
+                Text(
+                    text = "共 ${outline.size} 个条目，点击跳转到对应页",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
+                ) {
+                    itemsIndexed(
+                        items = outline,
+                        key = { index, item -> "$index-${item.pageIndex}-${item.title}" },
+                    ) { _, item ->
+                        PdfOutlineRow(
+                            item = item,
+                            selected = item.pageIndex == currentPage,
+                            onClick = { onJump(item.pageIndex) },
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "这个 PDF 没有目录，浏览页面缩略图",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 480.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(count = session.pageCount) { index ->
+                        PdfThumbGridItem(
+                            session = session,
+                            index = index,
+                            selected = index == currentPage,
+                            onClick = { onJump(index) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfOutlineRow(
+    item: PdfOutlineItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    val indent = (item.level.coerceIn(0, 5)) * 14
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = indent.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) palette.accentSoft else Color.Transparent)
+            .pressClickable(role = Role.Button, pressedScale = 0.98f, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (selected) palette.onAccentSoft else palette.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "第 ${item.pageIndex + 1} 页",
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.muted,
+            maxLines = 1,
+        )
+    }
+}
+
+private const val OUTLINE_THUMB_WIDTH_PX = 220
+
+@Composable
+private fun PdfThumbGridItem(
+    session: PdfSession,
+    index: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    var bitmap by remember(session, index) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(session, index) {
+        bitmap = session.renderPage(index, OUTLINE_THUMB_WIDTH_PX)
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(shape)
+            .background(palette.surfaceHigh)
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) palette.accent else palette.hairline, shape)
+            .pressClickable(role = Role.Button, pressedScale = 0.96f, onClick = onClick)
+            .padding(6.dp),
+    ) {
+        val image = bitmap
+        if (image != null) {
+            Image(
+                bitmap = image.asImageBitmap(),
+                contentDescription = "第 ${index + 1} 页",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f)
+                    .clip(RoundedCornerShape(6.dp)),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = palette.accent,
+                    strokeWidth = 2.dp,
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "第 ${index + 1} 页",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) palette.onAccentSoft else palette.muted,
+            maxLines = 1,
         )
     }
 }

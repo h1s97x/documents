@@ -1,6 +1,11 @@
 package com.zenkit.documents.domain
 
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 import kotlin.math.abs
@@ -17,6 +22,7 @@ import kotlin.math.abs
 object PdfTextExtractor {
     const val DEFAULT_MAX_PAGES = 500
     const val DEFAULT_MAX_CHARS_PER_PAGE = 20_000
+    const val DEFAULT_MAX_OUTLINE_ITEMS = 500
 
     fun extract(
         bytes: ByteArray,
@@ -44,6 +50,28 @@ object PdfTextExtractor {
                 ""
             }
             if (text.length > limit) text.substring(0, limit) else text
+        }
+    }
+
+    /**
+     * 从 PDF 目录（/Outlines）提取大纲：按先序返回条目与嵌套层级，支持 /Dest 与 /A GoTo 跳转、
+     * 命名目标（/Dests 与 /Names 名称树）。加密、损坏或没有目录的 PDF 返回空列表。
+     */
+    fun extractOutline(
+        bytes: ByteArray,
+        maxItems: Int = DEFAULT_MAX_OUTLINE_ITEMS,
+    ): List<PdfOutlineItem> {
+        if (bytes.isEmpty() || maxItems <= 0) return emptyList()
+        val doc = try {
+            PdfDocument.parse(bytes)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        if (doc.encrypted) return emptyList()
+        return try {
+            doc.outline(maxItems)
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 }
@@ -489,6 +517,97 @@ private class PdfDocument(
         }
     }
 
+    fun outline(maxItems: Int): List<PdfOutlineItem> {
+        val catalog = findCatalog() ?: return emptyList()
+        val outlines = resolve(catalog.map["/Outlines"]) as? PdfDict ?: return emptyList()
+        val pageIndexByDict = IdentityHashMap<PdfDict, Int>()
+        pages().forEachIndexed { index, page -> pageIndexByDict[page.dict] = index }
+        if (pageIndexByDict.isEmpty()) return emptyList()
+        val visited: MutableSet<PdfDict> = Collections.newSetFromMap(IdentityHashMap())
+        val context = OutlineContext(maxItems, pageIndexByDict, collectNamedDests(catalog), visited)
+        walkOutlines(resolve(outlines.map["/First"]) as? PdfDict, 0, context)
+        return context.result
+    }
+
+    private fun walkOutlines(start: PdfDict?, level: Int, context: OutlineContext) {
+        if (start == null || level > MAX_OUTLINE_DEPTH) return
+        var node: PdfDict? = start
+        while (node != null && context.result.size < context.maxItems) {
+            // 同一节点只访问一次：防止 /Next 链成环导致死循环
+            if (!context.visited.add(node)) return
+            val title = (resolve(node.map["/Title"]) as? PdfStr)?.let { decodeOutlineTitle(it.bytes) }
+            val pageIndex = outlineDestination(node, context)
+            if (!title.isNullOrBlank() && pageIndex != null) {
+                context.result += PdfOutlineItem(title = cleanText(title), pageIndex = pageIndex, level = level)
+            }
+            val first = resolve(node.map["/First"]) as? PdfDict
+            if (first != null) walkOutlines(first, level + 1, context)
+            node = resolve(node.map["/Next"]) as? PdfDict
+        }
+    }
+
+    /** 大纲条目的跳转目标：优先 /Dest，其次 /A 动作中的 GoTo；非页内跳转返回 null。 */
+    private fun outlineDestination(node: PdfDict, context: OutlineContext): Int? {
+        val dest = resolve(node.map["/Dest"]) ?: run {
+            val action = resolve(node.map["/A"]) as? PdfDict ?: return null
+            if ((resolve(action.map["/S"]) as? PdfName)?.value != "GoTo") return null
+            resolve(action.map["/D"])
+        } ?: return null
+        return outlinePageIndex(dest, context, 0)
+    }
+
+    private fun outlinePageIndex(dest: PdfObject?, context: OutlineContext, depth: Int): Int? {
+        if (dest == null || depth > 4) return null
+        return when (dest) {
+            is PdfArray -> when (val first = resolve(dest.items.firstOrNull())) {
+                is PdfDict -> context.pageIndexByDict[first]
+                is PdfNum -> first.value.toInt().takeIf { it >= 0 && it < context.pageIndexByDict.size }
+                else -> null
+            }
+
+            is PdfName -> outlinePageIndex(context.namedDests[dest.value], context, depth + 1)
+            is PdfStr -> outlinePageIndex(context.namedDests[decodeOutlineTitle(dest.bytes)], context, depth + 1)
+            is PdfDict -> outlinePageIndex(resolve(dest.map["/D"]), context, depth + 1)
+            else -> null
+        }
+    }
+
+    /** 收集命名目标：兼容旧式 catalog /Dests 字典与 /Names 名称树中的 /Dests 子树。 */
+    private fun collectNamedDests(catalog: PdfDict): Map<String, PdfObject> {
+        val result = HashMap<String, PdfObject>()
+        val legacy = resolve(catalog.map["/Dests"]) as? PdfDict
+        if (legacy != null) {
+            for ((key, value) in legacy.map) {
+                result[key.removePrefix("/")] = value
+            }
+        }
+        val namesRoot = resolve(catalog.map["/Names"]) as? PdfDict
+        val destsTree = namesRoot?.let { resolve(it.map["/Dests"]) as? PdfDict }
+        if (destsTree != null) collectNameTree(destsTree, result, 0)
+        return result
+    }
+
+    private fun collectNameTree(node: PdfDict, out: MutableMap<String, PdfObject>, depth: Int) {
+        if (depth > 16 || out.size >= MAX_NAME_TREE_ENTRIES) return
+        val names = resolve(node.map["/Names"]) as? PdfArray
+        if (names != null) {
+            var i = 0
+            while (i + 1 < names.items.size && out.size < MAX_NAME_TREE_ENTRIES) {
+                val key = when (val raw = resolve(names.items[i])) {
+                    is PdfName -> raw.value
+                    is PdfStr -> decodeOutlineTitle(raw.bytes)
+                    else -> null
+                }
+                if (key != null) out[key] = names.items[i + 1]
+                i += 2
+            }
+        }
+        val kids = resolve(node.map["/Kids"]) as? PdfArray ?: return
+        for (kid in kids.items) {
+            (resolve(kid) as? PdfDict)?.let { collectNameTree(it, out, depth + 1) }
+        }
+    }
+
     fun extractPageText(page: PdfPage): String {
         val streams = when (val contents = resolve(page.dict.map["/Contents"])) {
             is PdfStream -> listOf(contents)
@@ -728,6 +847,18 @@ private class PdfDocument(
     }
 }
 
+private const val MAX_OUTLINE_DEPTH = 8
+private const val MAX_NAME_TREE_ENTRIES = 2000
+
+private class OutlineContext(
+    val maxItems: Int,
+    val pageIndexByDict: Map<PdfDict, Int>,
+    val namedDests: Map<String, PdfObject>,
+    val visited: MutableSet<PdfDict>,
+) {
+    val result = ArrayList<PdfOutlineItem>()
+}
+
 private fun inflate(data: ByteArray): ByteArray? {
     val inflater = Inflater()
     try {
@@ -873,6 +1004,29 @@ private fun hexToUnicode(hex: String): String? {
 }
 
 private val PDF_MULTI_SPACE = Regex("[ \\t\\u00A0]+")
+
+/** 大纲标题解码：带 BOM 的 UTF-16，其次严格 UTF-8 / GBK，最后回退 ISO-8859-1。 */
+private fun decodeOutlineTitle(bytes: ByteArray): String {
+    if (bytes.isEmpty()) return ""
+    if (bytes.size >= 2) {
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        if (b0 == 0xFE && b1 == 0xFF) return decodeStrict(bytes, 2, Charsets.UTF_16BE) ?: ""
+        if (b0 == 0xFF && b1 == 0xFE) return decodeStrict(bytes, 2, Charsets.UTF_16LE) ?: ""
+    }
+    decodeStrict(bytes, 0, Charsets.UTF_8)?.let { return it }
+    decodeStrict(bytes, 0, Charset.forName("GBK"))?.let { return it }
+    return String(bytes, Charsets.ISO_8859_1)
+}
+
+private fun decodeStrict(bytes: ByteArray, offset: Int, charset: Charset): String? = try {
+    val decoder = charset.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+    decoder.decode(ByteBuffer.wrap(bytes, offset, bytes.size - offset)).toString()
+} catch (_: Exception) {
+    null
+}
 
 private fun cleanText(raw: String): String {
     val lines = raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')

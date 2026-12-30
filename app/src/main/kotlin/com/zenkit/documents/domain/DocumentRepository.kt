@@ -34,6 +34,9 @@ interface DocumentRepository {
     /** PDF 每页文本（供页内搜索）；加密、扫描件或无法解析时返回空列表。 */
     fun readPdfTextPages(path: String): List<String>
 
+    /** PDF 目录（书签）大纲，按先序返回；没有目录、加密或无法解析时返回空列表。 */
+    fun readPdfOutline(path: String): List<PdfOutlineItem> = emptyList()
+
     fun exists(path: String): Boolean
 }
 

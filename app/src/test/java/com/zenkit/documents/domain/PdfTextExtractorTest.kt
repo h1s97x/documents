@@ -206,4 +206,97 @@ class PdfTextExtractorTest {
         )
         assertEquals(listOf("No Trailer", "Still Works"), PdfTextExtractor.extract(pdf))
     }
+
+    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02X".format(it) }
+
+    private fun utf16BeHex(text: String): String = "<FEFF${hex(text.toByteArray(Charsets.UTF_16BE))}>"
+
+    private fun utf8Hex(text: String): String = "<${hex(text.toByteArray(Charsets.UTF_8))}>"
+
+    private fun threePageOutlinePdf(): ByteArray = buildPdf(
+        listOf(
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /Dests << /chap3 [5 0 R /Fit] >> >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /Outlines /First 7 0 R /Last 9 0 R /Count 3 >>",
+            "<< /Title (Chapter 1) /Parent 6 0 R /Dest [4 0 R /XYZ 0 792 0] /Next 8 0 R /First 10 0 R /Last 10 0 R /Count 1 >>",
+            "<< /Title ${utf16BeHex("第二章 财务")} /Parent 6 0 R /A << /S /GoTo /D [5 0 R /Fit] >> /Prev 7 0 R /Next 9 0 R >>",
+            "<< /Title (Appendix) /Parent 6 0 R /Dest /chap3 /Prev 8 0 R >>",
+            "<< /Title (Section 1.1) /Parent 7 0 R /Dest [3 0 R /Fit] >>",
+        ),
+    )
+
+    @Test
+    fun extractsNestedOutlineWithDestActionsAndNamedTargets() {
+        val outline = PdfTextExtractor.extractOutline(threePageOutlinePdf())
+        assertEquals(
+            listOf(
+                PdfOutlineItem("Chapter 1", pageIndex = 1, level = 0),
+                PdfOutlineItem("Section 1.1", pageIndex = 0, level = 1),
+                PdfOutlineItem("第二章 财务", pageIndex = 2, level = 0),
+                PdfOutlineItem("Appendix", pageIndex = 2, level = 0),
+            ),
+            outline,
+        )
+        assertEquals(2, PdfTextExtractor.extractOutline(threePageOutlinePdf(), maxItems = 2).size)
+        assertTrue(PdfTextExtractor.extractOutline(threePageOutlinePdf(), maxItems = 0).isEmpty())
+    }
+
+    @Test
+    fun extractsOutlineViaNameTreeAndDecodesUtf8Titles() {
+        val pdf = buildPdf(
+            listOf(
+                "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /Names << /Dests 11 0 R >> >>",
+                "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+                "<< /Type /Page /Parent 2 0 R >>",
+                "<< /Type /Page /Parent 2 0 R >>",
+                "<< /Type /Page /Parent 2 0 R >>",
+                "<< /Type /Outlines /First 7 0 R /Last 10 0 R /Count 4 >>",
+                "<< /Title ${utf8Hex("摘要")} /Parent 6 0 R /Dest (dest1) /Next 8 0 R >>",
+                "<< /Title (Chart) /Parent 6 0 R /Dest /dest2 /Next 9 0 R >>",
+                "<< /Title (Web) /Parent 6 0 R /A << /S /URI /URI (https://example.com) >> /Next 10 0 R >>",
+                "<< /Title (Missing) /Parent 6 0 R /Dest [99 0 R /Fit] >>",
+                "<< /Names [/dest1 [4 0 R /Fit] /dest2 << /D [5 0 R /Fit] >>] >>",
+            ),
+        )
+        assertEquals(
+            listOf(
+                PdfOutlineItem("摘要", pageIndex = 1, level = 0),
+                PdfOutlineItem("Chart", pageIndex = 2, level = 0),
+            ),
+            PdfTextExtractor.extractOutline(pdf),
+        )
+    }
+
+    @Test
+    fun outlineGuardsCyclesAndReturnsEmptyWithoutOutline() {
+        val cyclic = buildPdf(
+            listOf(
+                "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R >>",
+                "<< /Type /Outlines /First 5 0 R >>",
+                "<< /Title (Loop) /Next 5 0 R /First 5 0 R /Dest [3 0 R /Fit] >>",
+            ),
+        )
+        assertEquals(listOf(PdfOutlineItem("Loop", pageIndex = 0, level = 0)), PdfTextExtractor.extractOutline(cyclic))
+
+        assertTrue(PdfTextExtractor.extractOutline(twoPagePdf("BT ET", "BT ET")).isEmpty())
+        assertTrue(PdfTextExtractor.extractOutline(ByteArray(0)).isEmpty())
+        assertTrue(PdfTextExtractor.extractOutline("not a pdf".toByteArray()).isEmpty())
+        val encrypted = buildPdf(
+            listOf(
+                "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R >>",
+                "<< /Type /Outlines /First 5 0 R >>",
+                "<< /Title (Secret) /Dest [3 0 R /Fit] >>",
+                "<< /Filter /Standard /V 1 >>",
+            ),
+            encryptObj = 6,
+        )
+        assertTrue(PdfTextExtractor.extractOutline(encrypted).isEmpty())
+    }
 }

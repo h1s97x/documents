@@ -25,6 +25,7 @@ import com.zenkit.documents.domain.InMemoryRecycleStore
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.OfficeTextExtractor
+import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.PdfSearch
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.domain.PlainTextResult
@@ -173,6 +174,8 @@ data class DocumentsUiState(
     /** 打开阅读器时读取到的上次阅读位置，用于恢复 PDF 页码或文本滚动偏移。 */
     val resumePosition: ReadingPosition? = null,
     val pdfSearch: PdfSearchState? = null,
+    /** 当前打开 PDF 的目录大纲（先序，可能为空）；打开 PDF 后异步加载。 */
+    val pdfOutline: List<PdfOutlineItem> = emptyList(),
     val settingsOpen: Boolean = false,
     val infoEntry: DocumentEntry? = null,
     val message: String? = null,
@@ -226,6 +229,7 @@ class DocumentsViewModel(
     private var scanJob: Job? = null
     private var readerJob: Job? = null
     private var searchJob: Job? = null
+    private var outlineJob: Job? = null
     private var indexValid = false
 
     /** 最近一次提取的 PDF 页面文本缓存（仅保留一个文档，避免重复解析）。 */
@@ -398,6 +402,7 @@ class DocumentsViewModel(
         if (entry.kind == DocumentKind.PDF) {
             readerJob?.cancel()
             searchJob?.cancel()
+            outlineJob?.cancel()
             _state.update {
                 it.copy(
                     recents = updated,
@@ -405,16 +410,20 @@ class DocumentsViewModel(
                     reader = null,
                     resumePosition = resume,
                     pdfSearch = PdfSearchState(path = entry.path),
+                    pdfOutline = emptyList(),
                 )
             }
+            loadOutline(entry.path)
         } else {
             searchJob?.cancel()
+            outlineJob?.cancel()
             _state.update {
                 it.copy(
                     recents = updated,
                     route = Route.Reader(entry.path),
                     resumePosition = resume,
                     pdfSearch = null,
+                    pdfOutline = emptyList(),
                 )
             }
             loadReader(entry)
@@ -436,10 +445,28 @@ class DocumentsViewModel(
         }
         readerJob?.cancel()
         searchJob?.cancel()
+        outlineJob?.cancel()
         when (route) {
             Route.Search -> _state.update { derive(it.copy(route = Route.Home, query = "")) }
             Route.Editor -> _state.update { it.copy(route = Route.Home, editor = null, discardConfirm = false) }
-            else -> _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null) }
+            else -> _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null, pdfOutline = emptyList()) }
+        }
+    }
+
+    /** 后台解析当前 PDF 的大纲；仅当仍停留在同一 PDF 阅读器时写回状态，解析失败视为没有目录。 */
+    private fun loadOutline(path: String) {
+        outlineJob?.cancel()
+        outlineJob = workScope.launch {
+            val outline = withContext(io) {
+                try {
+                    repository.readPdfOutline(path)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            _state.update { s ->
+                if ((s.route as? Route.PdfReader)?.path == path) s.copy(pdfOutline = outline) else s
+            }
         }
     }
 
@@ -847,6 +874,8 @@ class DocumentsViewModel(
                             route = if ((s.route as? Route.Reader)?.path == entry.path ||
                                 (s.route as? Route.PdfReader)?.path == entry.path
                             ) Route.Home else s.route,
+                            pdfSearch = if ((s.route as? Route.PdfReader)?.path == entry.path) null else s.pdfSearch,
+                            pdfOutline = if ((s.route as? Route.PdfReader)?.path == entry.path) emptyList() else s.pdfOutline,
                             message = "已移入回收站：${entry.name}",
                         ),
                     )

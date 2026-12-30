@@ -9,6 +9,7 @@ import com.zenkit.documents.domain.DocxFormatException
 import com.zenkit.documents.domain.DocxTextExtractor
 import com.zenkit.documents.domain.EncodingDetector
 import com.zenkit.documents.domain.OfficeTextExtractor
+import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.PdfTextExtractor
 import com.zenkit.documents.domain.RtfTextExtractor
 import com.zenkit.documents.domain.TextEncoding
@@ -113,6 +114,16 @@ class LocalDocumentRepository(
             val file = File(path)
             if (!file.isFile || file.length() > maxPdfBytes) return emptyList()
             PdfTextExtractor.extract(file.readBytes())
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override fun readPdfOutline(path: String): List<PdfOutlineItem> {
+        return try {
+            val file = File(path)
+            if (!file.isFile || file.length() > maxPdfBytes) return emptyList()
+            PdfTextExtractor.extractOutline(file.readBytes())
         } catch (_: Exception) {
             emptyList()
         }

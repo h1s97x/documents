@@ -8,6 +8,7 @@ import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.MdInline
+import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
 import com.zenkit.documents.domain.ReadingPositionStore
@@ -54,6 +55,9 @@ class DocumentsViewModelTest {
         var pdfPages: List<String> = emptyList()
         var pdfError: Exception? = null
         var pdfCalls = 0
+        var pdfOutline: List<PdfOutlineItem> = emptyList()
+        var outlineError: Exception? = null
+        var outlineCalls = 0
 
         fun publish(docs: List<DocumentEntry>, truncated: Boolean = false) {
             index = DocumentIndex(docs, truncated, docs.size)
@@ -97,6 +101,12 @@ class DocumentsViewModelTest {
             pdfCalls++
             pdfError?.let { throw it }
             return pdfPages
+        }
+
+        override fun readPdfOutline(path: String): List<PdfOutlineItem> {
+            outlineCalls++
+            outlineError?.let { throw it }
+            return pdfOutline
         }
 
         override fun exists(path: String): Boolean = path in existing
@@ -1046,6 +1056,47 @@ class DocumentsViewModelTest {
         assertFalse(search.performed)
         assertTrue(search.hits.isEmpty())
         assertFalse(search.noTextLayer)
+    }
+
+    @Test
+    fun openingPdfLoadsOutlineAndClearsOnBack() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf")
+        val txt = doc("note.txt")
+        repository.publish(listOf(pdf, txt))
+        repository.pdfOutline = listOf(
+            PdfOutlineItem("第一章", pageIndex = 0, level = 0),
+            PdfOutlineItem("1.1 概述", pageIndex = 1, level = 1),
+        )
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(pdf)
+        assertEquals(1, repository.outlineCalls)
+        assertEquals(repository.pdfOutline, vm.state.value.pdfOutline)
+
+        vm.back()
+        assertTrue(vm.state.value.pdfOutline.isEmpty())
+
+        // 非 PDF 文档不解析大纲
+        vm.openDocument(txt)
+        assertTrue(vm.state.value.pdfOutline.isEmpty())
+        assertEquals(1, repository.outlineCalls)
+    }
+
+    @Test
+    fun outlineReadFailureYieldsEmptyOutline() {
+        val repository = FakeRepository()
+        val pdf = doc("broken.pdf")
+        repository.publish(listOf(pdf))
+        repository.outlineError = IllegalStateException("bad outline")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(pdf)
+
+        assertEquals(1, repository.outlineCalls)
+        assertTrue(vm.state.value.pdfOutline.isEmpty())
     }
 
     @Test
