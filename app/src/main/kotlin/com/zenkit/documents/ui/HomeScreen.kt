@@ -293,6 +293,8 @@ private fun RecentTabContent(state: DocumentsUiState, viewModel: DocumentsViewMo
                                 now = now,
                                 onClick = { viewModel.openDocument(entry) },
                                 onMore = { viewModel.showInfo(entry) },
+                                thumbPath = state.thumbs[entry.path],
+                                onNeedThumbnail = viewModel::ensureThumbnail,
                             )
                         }
                     }
@@ -395,6 +397,8 @@ private fun ManageTabContent(state: DocumentsUiState, viewModel: DocumentsViewMo
                 docs = state.createdDocs,
                 onOpen = viewModel::openDocument,
                 onCreate = viewModel::openNewText,
+                thumbs = state.thumbs,
+                onNeedThumbnail = viewModel::ensureThumbnail,
             )
         }
         item(key = "sourceTitle") {

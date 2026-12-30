@@ -24,6 +24,7 @@ import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.InMemoryRecycleStore
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
+import com.zenkit.documents.domain.NoThumbnailLoader
 import com.zenkit.documents.domain.OfficeTextExtractor
 import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.PdfSearch
@@ -46,6 +47,7 @@ import com.zenkit.documents.domain.SourceGroup
 import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
+import com.zenkit.documents.domain.ThumbnailLoader
 import com.zenkit.documents.domain.TypeCategory
 import com.zenkit.documents.domain.UnsupportedDocumentFiles
 import com.zenkit.documents.domain.UnsupportedReason
@@ -197,6 +199,8 @@ data class DocumentsUiState(
     val sourceGroups: List<SourceGroup> = emptyList(),
     /** 「我创建的文档」卡片展示的最近 3 个文档（位于应用文档目录内）。 */
     val createdDocs: List<DocumentEntry> = emptyList(),
+    /** 文档路径到本地缩略图文件路径的映射；目前只为 PDF 生成首页缩略图。 */
+    val thumbs: Map<String, String> = emptyMap(),
     val recycle: List<RecycleEntry> = emptyList(),
     val editor: EditorState? = null,
     /** 编辑器有未保存修改时按返回，弹出「放弃修改」确认。 */
@@ -219,6 +223,7 @@ class DocumentsViewModel(
     private val recycleBin: RecycleBin = UnsupportedRecycleBin,
     private val recycleStore: RecycleStore = InMemoryRecycleStore(),
     private val documentFiles: DocumentFiles = UnsupportedDocumentFiles,
+    private val thumbnailLoader: ThumbnailLoader = NoThumbnailLoader,
 ) : ViewModel() {
 
     private val workScope: CoroutineScope = scope ?: viewModelScope
@@ -237,6 +242,9 @@ class DocumentsViewModel(
 
     /** 正在移入回收站的文档路径，重复点击时直接忽略，避免同一文件被并发移动两次。 */
     private val deleteInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** 已请求过缩略图的文档：path -> 「路径|大小|修改时间」签名，同一签名不重复请求（含失败）。 */
+    private val thumbRequests: MutableMap<String, String> = ConcurrentHashMap()
 
     /** 正在恢复 / 彻底删除的回收记录 id，重复点击或与清空并发时直接忽略。 */
     private val recycleInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -466,6 +474,33 @@ class DocumentsViewModel(
             }
             _state.update { s ->
                 if ((s.route as? Route.PdfReader)?.path == path) s.copy(pdfOutline = outline) else s
+            }
+        }
+    }
+
+    /**
+     * 确保某篇文档的首页缩略图已准备：只处理 PDF，按「路径|大小|修改时间」去重，
+     * 同一签名无论成功还是失败都只请求一次；文件变化后自动重新生成。
+     */
+    fun ensureThumbnail(entry: DocumentEntry) {
+        if (entry.kind != DocumentKind.PDF) return
+        val signature = "${entry.path}|${entry.size}|${entry.modifiedAt}"
+        val previous = thumbRequests[entry.path]
+        if (previous == signature) return
+        thumbRequests[entry.path] = signature
+        if (previous != null) {
+            _state.update { it.copy(thumbs = it.thumbs - entry.path) }
+        }
+        workScope.launch {
+            val thumbPath = withContext(io) {
+                try {
+                    thumbnailLoader.prepare(entry)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (thumbPath != null) {
+                _state.update { it.copy(thumbs = it.thumbs + (entry.path to thumbPath)) }
             }
         }
     }
@@ -854,6 +889,7 @@ class DocumentsViewModel(
                 }
                 // 文件已移走，对应路径的 PDF 文本缓存随之失效，避免同一路径后续新文件复用旧内容
                 if (cachedPdfPages?.first == entry.path) cachedPdfPages = null
+                thumbRequests.remove(entry.path)
                 val s0 = _state.value
                 val newRecents = s0.recents.filterNot { it.path == entry.path }
                 if (newRecents.size != s0.recents.size) recentStore.save(newRecents)
@@ -876,6 +912,7 @@ class DocumentsViewModel(
                             ) Route.Home else s.route,
                             pdfSearch = if ((s.route as? Route.PdfReader)?.path == entry.path) null else s.pdfSearch,
                             pdfOutline = if ((s.route as? Route.PdfReader)?.path == entry.path) emptyList() else s.pdfOutline,
+                            thumbs = s.thumbs - entry.path,
                             message = "已移入回收站：${entry.name}",
                         ),
                     )
@@ -1136,6 +1173,7 @@ class DocumentsViewModel(
                     recycleBin = container.recycleBin,
                     recycleStore = container.recycleStore,
                     documentFiles = container.documentFiles,
+                    thumbnailLoader = container.thumbnailLoader,
                 )
             }
         }

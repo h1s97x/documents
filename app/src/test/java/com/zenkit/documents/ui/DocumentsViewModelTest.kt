@@ -19,6 +19,7 @@ import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
+import com.zenkit.documents.domain.ThumbnailLoader
 import com.zenkit.documents.domain.UnsupportedReason
 import com.zenkit.documents.domain.ViewMode
 import kotlinx.coroutines.CoroutineScope
@@ -148,6 +149,18 @@ class DocumentsViewModelTest {
         }
     }
 
+    private class FakeThumbnailLoader : ThumbnailLoader {
+        var result: String? = "/cache/thumbs/default.png"
+        var error: Exception? = null
+        val prepared = mutableListOf<DocumentEntry>()
+
+        override suspend fun prepare(entry: DocumentEntry): String? {
+            prepared += entry
+            error?.let { throw it }
+            return result
+        }
+    }
+
     private fun doc(name: String, size: Long = 100, modifiedAt: Long = 0, dir: String = "") =
         DocumentEntry(
             path = "/storage/emulated/0/${if (dir.isEmpty()) "" else "$dir/"}$name",
@@ -162,6 +175,7 @@ class DocumentsViewModelTest {
         settings: FakeSettingsStore = FakeSettingsStore(),
         positions: FakePositionStore = FakePositionStore(),
         now: () -> Long = { 1_000L },
+        thumbnails: FakeThumbnailLoader = FakeThumbnailLoader(),
     ): DocumentsViewModel = DocumentsViewModel(
         repository = repository,
         recentStore = recents,
@@ -171,6 +185,7 @@ class DocumentsViewModelTest {
         scope = CoroutineScope(Dispatchers.Unconfined),
         now = now,
         searchDebounceMs = 0L,
+        thumbnailLoader = thumbnails,
     )
 
     // ---------- 初始化、权限与扫描 ----------
@@ -1097,6 +1112,54 @@ class DocumentsViewModelTest {
 
         assertEquals(1, repository.outlineCalls)
         assertTrue(vm.state.value.pdfOutline.isEmpty())
+    }
+
+    @Test
+    fun ensureThumbnailLoadsPdfOnceAndRegeneratesWhenFileChanges() {
+        val repository = FakeRepository()
+        val pdf = doc("manual.pdf", size = 100, modifiedAt = 10)
+        val txt = doc("notes.txt")
+        repository.publish(listOf(pdf, txt))
+        val loader = FakeThumbnailLoader().apply { result = "/cache/thumbs/manual.png" }
+        val vm = newViewModel(repository = repository, thumbnails = loader)
+        vm.refreshAccess()
+
+        vm.ensureThumbnail(pdf)
+        assertEquals(1, loader.prepared.size)
+        assertEquals("/cache/thumbs/manual.png", vm.state.value.thumbs[pdf.path])
+
+        // 同一文件重复请求直接复用已有结果，不再调用加载器
+        vm.ensureThumbnail(pdf)
+        assertEquals(1, loader.prepared.size)
+
+        // 非 PDF 文档不生成缩略图
+        vm.ensureThumbnail(txt)
+        assertEquals(1, loader.prepared.size)
+        assertNull(vm.state.value.thumbs[txt.path])
+
+        // 文件修改时间变化后重新生成
+        loader.result = "/cache/thumbs/manual-v2.png"
+        vm.ensureThumbnail(pdf.copy(modifiedAt = 20))
+        assertEquals(2, loader.prepared.size)
+        assertEquals("/cache/thumbs/manual-v2.png", vm.state.value.thumbs[pdf.path])
+    }
+
+    @Test
+    fun ensureThumbnailSwallowsFailureAndDoesNotRetrySameFile() {
+        val repository = FakeRepository()
+        val pdf = doc("broken.pdf")
+        repository.publish(listOf(pdf))
+        val loader = FakeThumbnailLoader().apply { error = IllegalStateException("render failed") }
+        val vm = newViewModel(repository = repository, thumbnails = loader)
+        vm.refreshAccess()
+
+        vm.ensureThumbnail(pdf)
+        assertEquals(1, loader.prepared.size)
+        assertTrue(vm.state.value.thumbs.isEmpty())
+
+        vm.ensureThumbnail(pdf)
+        assertEquals(1, loader.prepared.size)
+        assertTrue(vm.state.value.thumbs.isEmpty())
     }
 
     @Test

@@ -1,8 +1,10 @@
 package com.zenkit.documents.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -32,7 +35,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +45,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +77,8 @@ import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
 import com.zenkit.documents.ui.theme.kindTone
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // ---------- 通用子页顶栏 ----------
 
@@ -147,7 +157,7 @@ fun TypeChipRow(
     }
 }
 
-// ---------- 缩略图（类型图标回退样式） ----------
+// ---------- 缩略图（PDF 首页预览，其余类型 / 加载中 / 失败回退类型图标） ----------
 
 @Composable
 fun DocumentThumbnail(
@@ -155,6 +165,8 @@ fun DocumentThumbnail(
     modifier: Modifier = Modifier,
     width: Dp = 46.dp,
     height: Dp = 58.dp,
+    thumbPath: String? = null,
+    onNeedThumbnail: (DocumentEntry) -> Unit = {},
 ) {
     val palette = LocalDocumentsPalette.current
     val tone = kindTone(entry.kind, palette)
@@ -168,30 +180,58 @@ fun DocumentThumbnail(
         }
     }
     val shape = RoundedCornerShape(10.dp)
-    Column(
+    val preview by produceState<ImageBitmap?>(initialValue = null, thumbPath) {
+        value = if (thumbPath == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                BitmapFactory.decodeFile(thumbPath)?.asImageBitmap()
+            }
+        }
+    }
+    if (entry.kind == DocumentKind.PDF && thumbPath == null) {
+        LaunchedEffect(entry.path, entry.size, entry.modifiedAt) {
+            onNeedThumbnail(entry)
+        }
+    }
+    Box(
         modifier = modifier
             .size(width, height)
             .clip(shape)
             .background(tone.background)
-            .border(1.dp, tone.foreground.copy(alpha = 0.14f), shape)
-            .padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .border(1.dp, tone.foreground.copy(alpha = 0.14f), shape),
+        contentAlignment = Alignment.Center,
     ) {
-        DocIcon(
-            kind = entry.kind.iconKind(),
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = tone.foreground,
-            strokeWidth = 1.8.dp,
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = tag,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.4.sp),
-            color = tone.foreground,
-            maxLines = 1,
-        )
+        val loaded = preview
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = "${entry.name} 首页预览",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                DocIcon(
+                    kind = entry.kind.iconKind(),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = tone.foreground,
+                    strokeWidth = 1.8.dp,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = tag,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.4.sp),
+                    color = tone.foreground,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -246,6 +286,8 @@ fun DocumentListRow(
     onClick: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    thumbPath: String? = null,
+    onNeedThumbnail: (DocumentEntry) -> Unit = {},
 ) {
     val palette = LocalDocumentsPalette.current
     val source = DocumentSourceClassifier.classify(entry.path, root)
@@ -258,7 +300,7 @@ fun DocumentListRow(
             .padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DocumentThumbnail(entry)
+        DocumentThumbnail(entry, thumbPath = thumbPath, onNeedThumbnail = onNeedThumbnail)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -297,6 +339,8 @@ fun SearchResultRow(
     onClick: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    thumbPath: String? = null,
+    onNeedThumbnail: (DocumentEntry) -> Unit = {},
 ) {
     val palette = LocalDocumentsPalette.current
     val highlighted: AnnotatedString = buildAnnotatedString {
@@ -325,7 +369,7 @@ fun SearchResultRow(
             .padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DocumentThumbnail(entry)
+        DocumentThumbnail(entry, thumbPath = thumbPath, onNeedThumbnail = onNeedThumbnail)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -557,6 +601,8 @@ fun CreatedDocsCard(
     onOpen: (DocumentEntry) -> Unit,
     onCreate: () -> Unit,
     modifier: Modifier = Modifier,
+    thumbs: Map<String, String> = emptyMap(),
+    onNeedThumbnail: (DocumentEntry) -> Unit = {},
 ) {
     val palette = LocalDocumentsPalette.current
     Surface(
@@ -613,6 +659,8 @@ fun CreatedDocsCard(
                                 entry = doc,
                                 width = 64.dp,
                                 height = 84.dp,
+                                thumbPath = thumbs[doc.path],
+                                onNeedThumbnail = onNeedThumbnail,
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(

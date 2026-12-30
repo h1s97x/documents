@@ -19,6 +19,7 @@ import com.zenkit.documents.domain.RecycleStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
+import com.zenkit.documents.domain.ThumbnailLoader
 import com.zenkit.documents.domain.TypeCategory
 import com.zenkit.documents.domain.UnsupportedReason
 import kotlinx.coroutines.CoroutineScope
@@ -234,6 +235,15 @@ class RedesignViewModelTest {
         }
     }
 
+    private class FakeThumbnailLoader(private val result: String?) : ThumbnailLoader {
+        val prepared = mutableListOf<DocumentEntry>()
+
+        override suspend fun prepare(entry: DocumentEntry): String? {
+            prepared += entry
+            return result
+        }
+    }
+
     private fun newViewModel(
         repository: FakeRepository = FakeRepository(),
         recents: FakeRecentStore = FakeRecentStore(),
@@ -242,6 +252,7 @@ class RedesignViewModelTest {
         recycleStore: FakeRecycleStore = FakeRecycleStore(),
         files: FakeDocumentFiles = FakeDocumentFiles(repository) { 1_000L },
         now: () -> Long = { 1_000L },
+        thumbnailLoader: ThumbnailLoader? = null,
     ): DocumentsViewModel = DocumentsViewModel(
         repository = repository,
         recentStore = recents,
@@ -254,6 +265,7 @@ class RedesignViewModelTest {
         recycleBin = recycleBin,
         recycleStore = recycleStore,
         documentFiles = files,
+        thumbnailLoader = thumbnailLoader ?: FakeThumbnailLoader(null),
     )
 
     private fun doc(name: String, size: Long = 100, modifiedAt: Long = 0, dir: String = ""): DocumentEntry =
@@ -822,6 +834,23 @@ class RedesignViewModelTest {
         val dropped = old.last()
         assertTrue(recycle.none { it.id == dropped.id })
         assertFalse(bin.exists(dropped))
+    }
+
+    @Test
+    fun deleteDocumentRemovesCachedThumbnail() {
+        val repo = FakeRepository()
+        val pdf = doc("report.pdf")
+        repo.publish(listOf(pdf))
+        val loader = FakeThumbnailLoader("/cache/thumbs/report.png")
+        val vm = newViewModel(repository = repo, thumbnailLoader = loader)
+        vm.refreshAccess()
+
+        vm.ensureThumbnail(pdf)
+        assertEquals("/cache/thumbs/report.png", vm.state.value.thumbs[pdf.path])
+
+        vm.deleteDocument(pdf)
+        assertTrue(vm.state.value.thumbs.isEmpty())
+        assertEquals(1, loader.prepared.size)
     }
 
     @Test

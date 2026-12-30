@@ -117,6 +117,8 @@ fun SearchScreen(
                             now = now,
                             onClick = { viewModel.openDocument(entry) },
                             onMore = { viewModel.showInfo(entry) },
+                            thumbPath = state.thumbs[entry.path],
+                            onNeedThumbnail = viewModel::ensureThumbnail,
                         )
                     }
                 }

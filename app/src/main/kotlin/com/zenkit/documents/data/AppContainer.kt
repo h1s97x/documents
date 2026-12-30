@@ -9,6 +9,9 @@ import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.RecycleBin
 import com.zenkit.documents.domain.RecycleStore
 import com.zenkit.documents.domain.SettingsStore
+import com.zenkit.documents.domain.ThumbnailDiskCache
+import com.zenkit.documents.domain.ThumbnailLoader
+import java.io.File
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -23,4 +26,6 @@ class AppContainer(context: Context) {
     val recycleStore: RecycleStore by lazy { SharedPrefsRecycleStore(appContext) }
     val recycleBin: RecycleBin by lazy { LocalRecycleBin(rootPath) }
     val documentFiles: DocumentFiles by lazy { LocalDocumentFiles(appContext, rootPath) }
+    val thumbnailCache: ThumbnailDiskCache by lazy { ThumbnailDiskCache(File(appContext.cacheDir, "thumbs")) }
+    val thumbnailLoader: ThumbnailLoader by lazy { LocalThumbnailLoader(thumbnailCache) }
 }
