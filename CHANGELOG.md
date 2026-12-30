@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-31
+
+### Added
+
+- 最近搜索历史：新增 `SearchHistory` / `SearchHistoryCodec` 与 `SharedPrefsSearchHistoryStore`（每行 Base64(UTF-8)，损坏行跳过），记录时去首尾空白、合并连续空白、忽略大小写去重并置顶，上限 10 条；搜索框按键盘「搜索」键或打开搜索结果时记录关键词，搜索页空关键词时展示「最近搜索」胶囊，支持点选复用并立即触发搜索、单项删除与一键清空。
+- PDF 页内搜索多命中：`PdfSearch.search` 改为每页从上一处命中之后继续查找同一页的全部命中，逐条返回各自语境片段，总数仍受 `MAX_HITS`（50）限制；阅读器搜索面板新增「共 N 处命中」（达到上限时注明仅显示前 50 处）。
+- 多选批量移到「我的文档」：ViewModel 新增 `moveSelectedToAppDir`，跳过已在「我的文档」中的文件，逐个复用 `DocumentFiles.moveToAppDir` 并同步更新收藏、最近记录、阅读位置与全文索引，结束后汇总提示已移动 / 跳过 / 失败数量并重扫索引；多选底部操作栏改为两行布局，新增「移到「我的文档」」按钮并显示可移动数量，无可移动项时禁用；`SecondaryPillButton` 增加 `enabled` 状态。
+
+### Verification
+
+- JVM 单元测试 289 项（45 个测试类）全部通过，`:app:assembleDebug` 构建成功（debug APK 11.2 MB，11,143,957 字节，versionName `0.0.5` / versionCode 5），`:app:ktlintCheck` 0 告警；新增 `SearchHistoryTest`、`PdfSearchTest` 多处命中 / 不重叠推进 / 同页截断用例，以及 ViewModel 搜索历史去重持久化复用与多选批量移动混合 / 全部内部 / 失败用例。
+- 本轮新增的最近搜索、PDF 同页多处命中与多选批量移到「我的文档」均未上机 / 模拟器实测，真实输入法搜索键、PDF 片段排版与批量移动落盘行为留待统一验收（清单见 `TODO.md`「0.0.5 第三批」）。
+
 ## [0.0.4] - 2026-12-31
 
 ### Added
