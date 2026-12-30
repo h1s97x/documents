@@ -20,25 +20,44 @@ class PdfSearchTest {
             "第三页 hello",
         )
         val hits = PdfSearch.search(pages, "HELLO")
-        assertEquals(listOf(1, 2), hits.map { it.pageIndex })
+        assertEquals(listOf(1, 1, 2), hits.map { it.pageIndex })
         assertTrue(hits[0].snippet.contains("Hello"))
-        assertEquals("第三页 hello", hits[1].snippet)
+        assertTrue(hits[1].snippet.contains("hello"))
+        assertEquals("第三页 hello", hits[2].snippet)
     }
 
     @Test
-    fun returnsOneHitPerPageWithContextAndEllipsis() {
+    fun returnsEveryHitWithContextAndEllipsis() {
         val longPrefix = "甲".repeat(60)
         val longSuffix = "乙".repeat(60)
         val pages = listOf(
             "$longPrefix 关键内容 关键词 后文 $longSuffix",
-            "重复 关键词 关键词 again",
+            "重复 关键词 中间 关键词 again",
         )
         val hits = PdfSearch.search(pages, "关键词", radius = 10)
-        assertEquals(2, hits.size)
+        assertEquals(3, hits.size)
+        assertEquals(listOf(0, 1, 1), hits.map { it.pageIndex })
         assertTrue(hits[0].snippet.startsWith("…"))
         assertTrue(hits[0].snippet.endsWith("…"))
-        assertTrue(hits[0].snippet.contains("关键词"))
-        assertEquals(1, hits.count { it.pageIndex == 1 })
+        assertTrue(hits.all { it.snippet.contains("关键词") })
+        assertEquals("重复 关键词 中间 关键词 ag…", hits[1].snippet)
+        assertEquals("重复 关键词 中间 关键词 again", hits[2].snippet)
+    }
+
+    @Test
+    fun repeatedHitStartsAfterPreviousMatchWithoutOverlap() {
+        val hits = PdfSearch.search(listOf("aaa aaa aaa"), "aa", radius = 1)
+        assertEquals(3, hits.size)
+        assertEquals(listOf("aaa…", "…aaa…", "…aaa"), hits.map { it.snippet })
+    }
+
+    @Test
+    fun maxHitsStopsWithinSamePage() {
+        val pages = listOf("关键词 关键词 关键词", "关键词")
+        val hits = PdfSearch.search(pages, "关键词", maxHits = 2, radius = 0)
+        assertEquals(2, hits.size)
+        assertEquals(listOf(0, 0), hits.map { it.pageIndex })
+        assertEquals(listOf("关键词…", "…关键词…"), hits.map { it.snippet })
     }
 
     @Test

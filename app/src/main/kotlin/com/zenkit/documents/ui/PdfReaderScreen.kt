@@ -100,6 +100,7 @@ import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.PdfPageJump
 import com.zenkit.documents.domain.PdfPageText
+import com.zenkit.documents.domain.PdfSearch
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocIconKind
@@ -824,16 +825,28 @@ private fun PdfSearchPanel(
                 )
             }
 
-            performed && hits.isNotEmpty() -> LazyRow(
-                modifier = Modifier.padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-            ) {
-                itemsIndexed(
-                    items = hits,
-                    key = { index, hit -> "${hit.pageIndex}-$index" },
-                ) { _, hit ->
-                    PdfHitChip(hit = hit, onClick = { onHitClick(hit) })
+            performed && hits.isNotEmpty() -> Column(modifier = Modifier.padding(top = 10.dp)) {
+                val summary = if (hits.size >= PdfSearch.MAX_HITS) {
+                    "共 ${hits.size} 处命中（仅显示前 ${PdfSearch.MAX_HITS} 处）"
+                } else {
+                    "共 ${hits.size} 处命中"
+                }
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                    modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 6.dp),
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                ) {
+                    itemsIndexed(
+                        items = hits,
+                        key = { index, hit -> "${hit.pageIndex}-$index" },
+                    ) { _, hit ->
+                        PdfHitChip(hit = hit, onClick = { onHitClick(hit) })
+                    }
                 }
             }
 
