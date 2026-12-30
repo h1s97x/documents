@@ -35,6 +35,13 @@ data class DocumentEntry(
 
 data class RecentEntry(val path: String, val openedAt: Long)
 
+/** 阅读器行距档位：倍率作用于正文与 Markdown 段落行高。 */
+enum class LineSpacing(val multiplier: Float) {
+    COMPACT(1.45f),
+    NORMAL(1.65f),
+    RELAXED(1.9f),
+}
+
 /** 阅读与首页偏好，持久化在本地。 */
 data class ReaderSettings(
     val fontSizeSp: Int = FontSizeSpec.DEFAULT,
@@ -43,6 +50,8 @@ data class ReaderSettings(
     val sortOrder: SortOrder = SortOrder.MODIFIED_DESC,
     val sortReversed: Boolean = false,
     val filter: CategoryFilter = CategoryFilter.ALL,
+    val lineSpacing: LineSpacing = LineSpacing.NORMAL,
+    val eyeCare: Boolean = false,
 )
 
 object FontSizeSpec {

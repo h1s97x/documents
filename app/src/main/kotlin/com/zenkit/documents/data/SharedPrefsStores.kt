@@ -2,7 +2,11 @@ package com.zenkit.documents.data
 
 import android.content.Context
 import com.zenkit.documents.domain.CategoryFilter
+import com.zenkit.documents.domain.FavoriteCodec
+import com.zenkit.documents.domain.FavoriteEntry
+import com.zenkit.documents.domain.FavoriteStore
 import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.LineSpacing
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
 import com.zenkit.documents.domain.ReadingPositionCodec
@@ -64,6 +68,22 @@ class SharedPrefsRecycleStore(context: Context) : RecycleStore {
     }
 }
 
+class SharedPrefsFavoriteStore(context: Context) : FavoriteStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): List<FavoriteEntry> =
+        FavoriteCodec.decode(prefs.getString(KEY_FAVORITES, "").orEmpty())
+
+    override fun save(entries: List<FavoriteEntry>) {
+        prefs.edit().putString(KEY_FAVORITES, FavoriteCodec.encode(entries)).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "documents_favorites"
+        const val KEY_FAVORITES = "favorites_v1"
+    }
+}
+
 class SharedPrefsSettingsStore(context: Context) : SettingsStore {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -74,6 +94,8 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         sortOrder = enumOrDefault(prefs.getString(KEY_SORT, null), SortOrder.MODIFIED_DESC),
         sortReversed = prefs.getBoolean(KEY_SORT_REVERSED, false),
         filter = enumOrDefault(prefs.getString(KEY_FILTER, null), CategoryFilter.ALL),
+        lineSpacing = enumOrDefault(prefs.getString(KEY_LINE_SPACING, null), LineSpacing.NORMAL),
+        eyeCare = prefs.getBoolean(KEY_EYE_CARE, false),
     )
 
     override fun save(settings: ReaderSettings) {
@@ -84,6 +106,8 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putString(KEY_SORT, settings.sortOrder.name)
             .putBoolean(KEY_SORT_REVERSED, settings.sortReversed)
             .putString(KEY_FILTER, settings.filter.name)
+            .putString(KEY_LINE_SPACING, settings.lineSpacing.name)
+            .putBoolean(KEY_EYE_CARE, settings.eyeCare)
             .apply()
     }
 
@@ -98,5 +122,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         const val KEY_SORT = "sort_order"
         const val KEY_SORT_REVERSED = "sort_reversed"
         const val KEY_FILTER = "filter"
+        const val KEY_LINE_SPACING = "line_spacing"
+        const val KEY_EYE_CARE = "eye_care"
     }
 }

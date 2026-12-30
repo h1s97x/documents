@@ -3,6 +3,7 @@ package com.zenkit.documents.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +53,7 @@ import com.zenkit.documents.ui.components.DocumentsLoading
 import com.zenkit.documents.ui.components.DocumentsSnackbarHost
 import com.zenkit.documents.ui.components.EmptyState
 import com.zenkit.documents.ui.components.HeaderIconButton
+import com.zenkit.documents.ui.components.RecentCard
 import com.zenkit.documents.ui.components.SecondaryPillButton
 import com.zenkit.documents.ui.components.ThinDivider
 import com.zenkit.documents.ui.components.pressClickable
@@ -356,6 +359,56 @@ private fun RecentTabContent(state: DocumentsUiState, viewModel: DocumentsViewMo
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 120.dp),
     ) {
+        if (!state.selectionMode && state.favoriteDocs.isNotEmpty()) {
+            item(key = "favorites") {
+                Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                    Text(
+                        text = "收藏",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.text,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(state.favoriteDocs, key = { "fav_${it.entry.path}" }) { item ->
+                            RecentCard(
+                                item = item,
+                                now = now,
+                                onClick = { viewModel.openDocument(item.entry) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (!state.selectionMode && state.recentDocs.isNotEmpty()) {
+            item(key = "recentTimeline") {
+                Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                    Text(
+                        text = "最近阅读",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.text,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(state.recentDocs, key = { "recent_${it.entry.path}" }) { item ->
+                            RecentCard(
+                                item = item,
+                                now = now,
+                                onClick = { viewModel.openRecent(item) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item(key = "meta") {
             Text(
                 text = "共 ${state.categoryDocs.size} 项",

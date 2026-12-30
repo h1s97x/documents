@@ -7,7 +7,10 @@ import com.zenkit.documents.domain.DocumentMutations
 import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.DocumentRepository
+import com.zenkit.documents.domain.FavoriteEntry
 import com.zenkit.documents.domain.FileOpResult
+import com.zenkit.documents.domain.InMemoryFavoriteStore
+import com.zenkit.documents.domain.LineSpacing
 import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
@@ -296,10 +299,12 @@ class RedesignViewModelTest {
         files: FakeDocumentFiles = FakeDocumentFiles(repository) { 1_000L },
         now: () -> Long = { 1_000L },
         thumbnailLoader: ThumbnailLoader? = null,
+        settings: FakeSettingsStore = FakeSettingsStore(),
+        favorites: InMemoryFavoriteStore = InMemoryFavoriteStore(),
     ): DocumentsViewModel = DocumentsViewModel(
         repository = repository,
         recentStore = recents,
-        settingsStore = FakeSettingsStore(),
+        settingsStore = settings,
         positionStore = positions,
         io = Dispatchers.Unconfined,
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -309,6 +314,7 @@ class RedesignViewModelTest {
         recycleStore = recycleStore,
         documentFiles = files,
         thumbnailLoader = thumbnailLoader ?: FakeThumbnailLoader(null),
+        favoriteStore = favorites,
     )
 
     private fun doc(name: String, size: Long = 100, modifiedAt: Long = 0, dir: String = ""): DocumentEntry =
@@ -1012,6 +1018,77 @@ class RedesignViewModelTest {
         assertEquals(2, store.stored.size)
         assertTrue(vm.state.value.documents.none { it.path == a.path || it.path == c.path })
         assertTrue(vm.state.value.documents.any { it.path == b.path })
+    }
+
+    @Test
+    fun toggleFavoritePersistsAndRemovesOnRepeat() {
+        val repo = FakeRepository()
+        val a = doc("a.pdf")
+        val b = doc("b.txt")
+        repo.publish(listOf(a, b))
+        val favorites = InMemoryFavoriteStore()
+        val vm = newViewModel(repository = repo, favorites = favorites, now = { 50_000L })
+        vm.refreshAccess()
+
+        vm.toggleFavorite(a)
+        assertEquals(listOf(FavoriteEntry(a.path, 50_000L)), vm.state.value.favorites)
+        assertEquals(listOf(a.path), vm.state.value.favoriteDocs.map { it.entry.path })
+        assertEquals("已收藏：a.pdf", vm.state.value.message)
+        assertEquals(listOf(FavoriteEntry(a.path, 50_000L)), favorites.stored)
+
+        vm.toggleFavorite(a)
+        assertTrue(vm.state.value.favorites.isEmpty())
+        assertTrue(vm.state.value.favoriteDocs.isEmpty())
+        assertEquals("已取消收藏：a.pdf", vm.state.value.message)
+        assertTrue(favorites.stored.isEmpty())
+    }
+
+    @Test
+    fun favoriteFollowsRenameAndDisappearsOnDelete() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }
+        files.appDir = appDir
+        val inner = files.addDoc("$appDir/notes.txt", "文字", 500L)
+        repo.publish(listOf(inner))
+        val favorites = InMemoryFavoriteStore()
+        val bin = FakeRecycleBin(repo)
+        val vm = newViewModel(repository = repo, files = files, favorites = favorites, recycleBin = bin)
+        vm.refreshAccess()
+
+        vm.toggleFavorite(inner)
+        assertEquals(listOf(inner.path), vm.state.value.favorites.map { it.path })
+
+        vm.renameDocument(inner, "改过")
+        val renamed = vm.state.value.favorites.single().path
+        assertEquals("$appDir/改过.txt", renamed)
+        assertEquals(renamed, favorites.stored.single().path)
+        assertEquals(renamed, vm.state.value.favoriteDocs.single().entry.path)
+
+        vm.deleteDocument(vm.state.value.documents.first { it.path == renamed })
+        assertTrue(vm.state.value.favorites.isEmpty())
+        assertTrue(vm.state.value.favoriteDocs.isEmpty())
+        assertTrue(favorites.stored.isEmpty())
+    }
+
+    @Test
+    fun lineSpacingAndEyeCarePersistAcrossRestart() {
+        val repo = FakeRepository()
+        repo.publish(listOf(doc("a.pdf")))
+        val settings = FakeSettingsStore()
+        val vm = newViewModel(repository = repo, settings = settings)
+        vm.refreshAccess()
+
+        vm.setLineSpacing(LineSpacing.RELAXED)
+        vm.setEyeCare(true)
+        assertEquals(LineSpacing.RELAXED, vm.state.value.lineSpacing)
+        assertTrue(vm.state.value.eyeCare)
+        assertEquals(LineSpacing.RELAXED, settings.stored.lineSpacing)
+        assertTrue(settings.stored.eyeCare)
+
+        val restarted = newViewModel(repository = repo, settings = settings)
+        restarted.refreshAccess()
+        assertEquals(LineSpacing.RELAXED, restarted.state.value.lineSpacing)
+        assertTrue(restarted.state.value.eyeCare)
     }
 
     @Test

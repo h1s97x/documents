@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.LineSpacing
 import com.zenkit.documents.domain.ThemeMode
 import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.ChoicePill
@@ -39,9 +40,13 @@ import com.zenkit.documents.ui.theme.LocalDocumentsPalette
 @Composable
 fun ReaderSettingsSheet(
     fontSizeSp: Int,
+    lineSpacing: LineSpacing,
+    eyeCare: Boolean,
     themeMode: ThemeMode,
     onDecreaseFontSize: () -> Unit,
     onIncreaseFontSize: () -> Unit,
+    onLineSpacing: (LineSpacing) -> Unit,
+    onEyeCare: (Boolean) -> Unit,
     onThemeMode: (ThemeMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -127,6 +132,48 @@ fun ReaderSettingsSheet(
             }
             Spacer(Modifier.height(18.dp))
 
+            SectionTitle(text = "行距")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LineSpacing.entries.forEach { spacing ->
+                    ChoicePill(
+                        label = spacing.label(),
+                        selected = spacing == lineSpacing,
+                        onClick = { onLineSpacing(spacing) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+
+            SectionTitle(text = "护眼模式")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChoicePill(
+                    label = "关闭",
+                    selected = !eyeCare,
+                    onClick = { onEyeCare(false) },
+                    modifier = Modifier.weight(1f),
+                )
+                ChoicePill(
+                    label = "开启",
+                    selected = eyeCare,
+                    onClick = { onEyeCare(true) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "护眼模式在 PDF 与文本阅读页叠加淡淡的暖色滤光，减轻夜间刺眼感。",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.muted,
+            )
+            Spacer(Modifier.height(18.dp))
+
             SectionTitle(text = "主题外观")
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -143,7 +190,7 @@ fun ReaderSettingsSheet(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "外观修改立即生效，并会记住你的选择；字号同时用于文本、Markdown 与 Word 阅读。",
+                text = "外观修改立即生效，并会记住你的选择；字号与行距同时用于文本、Markdown 与 Word 阅读。",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.muted,
             )
@@ -156,6 +203,12 @@ fun ReaderSettingsSheet(
             )
         }
     }
+}
+
+private fun LineSpacing.label(): String = when (this) {
+    LineSpacing.COMPACT -> "紧凑"
+    LineSpacing.NORMAL -> "标准"
+    LineSpacing.RELAXED -> "宽松"
 }
 
 @Composable

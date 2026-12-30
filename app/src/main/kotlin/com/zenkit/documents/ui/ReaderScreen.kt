@@ -182,13 +182,23 @@ fun ReaderScreen(
                     content is ReaderContent.Text -> TextDocumentView(
                         content = content,
                         fontSizeSp = state.fontSizeSp,
+                        lineHeightMultiplier = state.lineSpacing.multiplier,
                         scrollState = scrollState,
                     )
 
                     content is ReaderContent.Markdown -> MarkdownDocumentView(
                         blocks = content.blocks,
                         fontSizeSp = state.fontSizeSp,
+                        lineHeightMultiplier = state.lineSpacing.multiplier,
                         scrollState = scrollState,
+                    )
+                }
+                // 护眼模式：在正文之上叠加一层很淡的暖色滤光，不拦截触摸与滚动
+                if (state.eyeCare && readable) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(Color(0x18F5B85A)),
                     )
                 }
                 if (readable) {
@@ -523,6 +533,7 @@ private fun ReadingProgressBar(
 private fun TextDocumentView(
     content: ReaderContent.Text,
     fontSizeSp: Int,
+    lineHeightMultiplier: Float,
     scrollState: ScrollState,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -551,7 +562,7 @@ private fun TextDocumentView(
                         text = content.text,
                         style = TextStyle(
                             fontSize = fontSizeSp.sp,
-                            lineHeight = (fontSizeSp * 1.65f).sp,
+                            lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
                             color = palette.body,
                         ),
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
@@ -567,6 +578,7 @@ private fun TextDocumentView(
 private fun MarkdownDocumentView(
     blocks: List<MdBlock>,
     fontSizeSp: Int,
+    lineHeightMultiplier: Float,
     scrollState: ScrollState,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -595,7 +607,11 @@ private fun MarkdownDocumentView(
                         )
                     } else {
                         blocks.forEach { block ->
-                            MarkdownBlockView(block = block, fontSizeSp = fontSizeSp)
+                            MarkdownBlockView(
+                                block = block,
+                                fontSizeSp = fontSizeSp,
+                                lineHeightMultiplier = lineHeightMultiplier,
+                            )
                         }
                     }
                 }
@@ -609,13 +625,14 @@ private fun MarkdownDocumentView(
 private fun MarkdownBlockView(
     block: MdBlock,
     fontSizeSp: Int,
+    lineHeightMultiplier: Float,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
     val bodySize = fontSizeSp.sp
     val bodyStyle = TextStyle(
         fontSize = bodySize,
-        lineHeight = (fontSizeSp * 1.65f).sp,
+        lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
         color = palette.body,
     )
     when (block) {
@@ -644,6 +661,7 @@ private fun MarkdownBlockView(
             ordered = false,
             start = 1,
             fontSizeSp = fontSizeSp,
+            lineHeightMultiplier = lineHeightMultiplier,
             modifier = modifier,
         )
 
@@ -652,18 +670,21 @@ private fun MarkdownBlockView(
             ordered = true,
             start = block.start,
             fontSizeSp = fontSizeSp,
+            lineHeightMultiplier = lineHeightMultiplier,
             modifier = modifier,
         )
 
         is MdBlock.Table -> MarkdownTable(
             block = block,
             fontSizeSp = fontSizeSp,
+            lineHeightMultiplier = lineHeightMultiplier,
             modifier = modifier,
         )
 
         is MdBlock.Footnotes -> MarkdownFootnotes(
             items = block.items,
             fontSizeSp = fontSizeSp,
+            lineHeightMultiplier = lineHeightMultiplier,
             modifier = modifier,
         )
 
@@ -709,7 +730,11 @@ private fun MarkdownBlockView(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     block.blocks.forEach { child ->
-                        MarkdownBlockView(block = child, fontSizeSp = fontSizeSp)
+                        MarkdownBlockView(
+                            block = child,
+                            fontSizeSp = fontSizeSp,
+                            lineHeightMultiplier = lineHeightMultiplier,
+                        )
                     }
                 }
             }
@@ -726,13 +751,14 @@ private fun MarkdownList(
     ordered: Boolean,
     start: Int,
     fontSizeSp: Int,
+    lineHeightMultiplier: Float,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
     val bodySize = fontSizeSp.sp
     val bodyStyle = TextStyle(
         fontSize = bodySize,
-        lineHeight = (fontSizeSp * 1.65f).sp,
+        lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
         color = palette.body,
     )
     val markerWidth = if (ordered) 28.dp else 20.dp
@@ -772,7 +798,11 @@ private fun MarkdownList(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         item.children.forEach { child ->
-                            MarkdownBlockView(block = child, fontSizeSp = fontSizeSp)
+                            MarkdownBlockView(
+                                block = child,
+                                fontSizeSp = fontSizeSp,
+                                lineHeightMultiplier = lineHeightMultiplier,
+                            )
                         }
                     }
                 }
@@ -786,6 +816,7 @@ private fun MarkdownList(
 private fun MarkdownTable(
     block: MdBlock.Table,
     fontSizeSp: Int,
+    lineHeightMultiplier: Float,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -795,7 +826,7 @@ private fun MarkdownTable(
     val cellSize = cellSp.sp
     val cellStyle = TextStyle(
         fontSize = cellSize,
-        lineHeight = (cellSp * 1.5f).sp,
+        lineHeight = (cellSp * lineHeightMultiplier).sp,
         color = palette.body,
     )
     val aligns = block.alignments
@@ -881,6 +912,7 @@ private fun MarkdownTableRow(
 private fun MarkdownFootnotes(
     items: List<MdFootnote>,
     fontSizeSp: Int,
+    lineHeightMultiplier: Float,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDocumentsPalette.current
@@ -888,7 +920,7 @@ private fun MarkdownFootnotes(
     val noteSize = noteSp.sp
     val noteStyle = TextStyle(
         fontSize = noteSize,
-        lineHeight = (noteSp * 1.55f).sp,
+        lineHeight = (noteSp * lineHeightMultiplier).sp,
         color = palette.body,
     )
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -224,6 +224,14 @@ fun PdfReaderScreen(
                         )
                     }
                 }
+                // 护眼模式：叠加一层很淡的暖色滤光，不拦截翻页与缩放触摸
+                if (state.eyeCare && session != null) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(Color(0x18F5B85A)),
+                    )
+                }
             }
         }
     }

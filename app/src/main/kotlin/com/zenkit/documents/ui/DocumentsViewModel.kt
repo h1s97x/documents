@@ -20,13 +20,18 @@ import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.DocumentSearch
 import com.zenkit.documents.domain.DocumentSorter
 import com.zenkit.documents.domain.DocumentSourceGroups
+import com.zenkit.documents.domain.FavoriteEntry
+import com.zenkit.documents.domain.FavoriteList
+import com.zenkit.documents.domain.FavoriteStore
 import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.FontSizeSpec
 import com.zenkit.documents.domain.FullTextEntry
 import com.zenkit.documents.domain.FullTextIndex
 import com.zenkit.documents.domain.FullTextIndexStore
+import com.zenkit.documents.domain.InMemoryFavoriteStore
 import com.zenkit.documents.domain.InMemoryFullTextIndexStore
 import com.zenkit.documents.domain.InMemoryRecycleStore
+import com.zenkit.documents.domain.LineSpacing
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.NoThumbnailLoader
@@ -177,9 +182,15 @@ data class DocumentsUiState(
     val sortReversed: Boolean = false,
     val viewMode: ViewMode = ViewMode.LIST,
     val fontSizeSp: Int = FontSizeSpec.DEFAULT,
+    val lineSpacing: LineSpacing = LineSpacing.NORMAL,
+    val eyeCare: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val recents: List<RecentEntry> = emptyList(),
     val recentDocs: List<RecentDocument> = emptyList(),
+    /** 收藏的文档（按收藏时间倒序）。 */
+    val favorites: List<FavoriteEntry> = emptyList(),
+    /** 收藏对应到当前索引 / 磁盘上的文档条目（最近收藏在前）。 */
+    val favoriteDocs: List<RecentDocument> = emptyList(),
     val route: Route = Route.Home,
     val reader: ReaderState? = null,
     /** 打开阅读器时读取到的上次阅读位置，用于恢复 PDF 页码或文本滚动偏移。 */
@@ -242,6 +253,7 @@ class DocumentsViewModel(
     private val documentFiles: DocumentFiles = UnsupportedDocumentFiles,
     private val thumbnailLoader: ThumbnailLoader = NoThumbnailLoader,
     private val fullTextStore: FullTextIndexStore = InMemoryFullTextIndexStore(),
+    private val favoriteStore: FavoriteStore = InMemoryFavoriteStore(),
 ) : ViewModel() {
 
     private val workScope: CoroutineScope = scope ?: viewModelScope
@@ -288,6 +300,8 @@ class DocumentsViewModel(
         _state.update { s ->
             s.copy(
                 fontSizeSp = settings.fontSizeSp,
+                lineSpacing = settings.lineSpacing,
+                eyeCare = settings.eyeCare,
                 themeMode = settings.themeMode,
                 viewMode = settings.viewMode,
                 sortOrder = settings.sortOrder,
@@ -303,7 +317,12 @@ class DocumentsViewModel(
         }
         val storedRecents = recentStore.load()
         val storedRecycle = recycleStore.load()
-        _state.update { it.copy(recents = storedRecents, recycle = storedRecycle) }
+        val storedFavorites = try {
+            favoriteStore.load()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        _state.update { it.copy(recents = storedRecents, recycle = storedRecycle, favorites = storedFavorites) }
         refreshRecentDocs()
     }
 
@@ -477,6 +496,31 @@ class DocumentsViewModel(
         val next = FontSizeSpec.decrease(_state.value.fontSizeSp)
         if (next == _state.value.fontSizeSp) return
         updateSettings { it.copy(fontSizeSp = next) }
+    }
+
+    fun setLineSpacing(spacing: LineSpacing) {
+        if (_state.value.lineSpacing == spacing) return
+        updateSettings { it.copy(lineSpacing = spacing) }
+    }
+
+    fun setEyeCare(enabled: Boolean) {
+        if (_state.value.eyeCare == enabled) return
+        updateSettings { it.copy(eyeCare = enabled) }
+    }
+
+    /** 收藏 / 取消收藏文档，收藏后置顶；结果通过 message 轻提示。 */
+    fun toggleFavorite(entry: DocumentEntry) {
+        val current = _state.value.favorites
+        val next = FavoriteList.toggle(current, entry.path, now())
+        runCatching { favoriteStore.save(next) }
+        val added = next.any { it.path == entry.path }
+        _state.update { s ->
+            s.copy(
+                favorites = next,
+                message = if (added) "已收藏：${entry.name}" else "已取消收藏：${entry.name}",
+            )
+        }
+        refreshRecentDocs()
     }
 
     // ---------- 打开文档、最近记录与路由 ----------
@@ -1064,6 +1108,10 @@ class DocumentsViewModel(
             fullTextEntries = fullTextEntries.filterNot { it.path == oldPath }
             runCatching { fullTextStore.save(fullTextEntries) }
         }
+        val updatedFavorites = FavoriteList.rename(_state.value.favorites, oldPath, newPath)
+        if (updatedFavorites != _state.value.favorites) {
+            runCatching { favoriteStore.save(updatedFavorites) }
+        }
         thumbRequests.remove(oldPath)
         val route = _state.value.route
         val leavesDoc = (route as? Route.Reader)?.path == oldPath || (route as? Route.PdfReader)?.path == oldPath
@@ -1071,6 +1119,7 @@ class DocumentsViewModel(
             derive(
                 s.copy(
                     recents = updatedRecents,
+                    favorites = updatedFavorites,
                     thumbs = s.thumbs - oldPath,
                     route = if (leavesDoc) Route.Home else s.route,
                     reader = if (leavesDoc) null else s.reader,
@@ -1159,6 +1208,10 @@ class DocumentsViewModel(
                     positions = newPositions
                     positionStore.save(newPositions)
                 }
+                val newFavorites = FavoriteList.remove(_state.value.favorites, entry.path)
+                if (newFavorites != _state.value.favorites) {
+                    runCatching { favoriteStore.save(newFavorites) }
+                }
                 _state.update { s ->
                     derive(
                         s.copy(
@@ -1167,6 +1220,8 @@ class DocumentsViewModel(
                             documents = s.documents.filterNot { it.path == entry.path },
                             recents = newRecents,
                             recentDocs = s.recentDocs.filterNot { it.entry.path == entry.path },
+                            favorites = newFavorites,
+                            favoriteDocs = s.favoriteDocs.filterNot { it.entry.path == entry.path },
                             reader = s.reader?.takeUnless { it.path == entry.path },
                             route = if ((s.route as? Route.Reader)?.path == entry.path ||
                                 (s.route as? Route.PdfReader)?.path == entry.path
@@ -1381,6 +1436,8 @@ class DocumentsViewModel(
         settingsStore.save(
             ReaderSettings(
                 fontSizeSp = s.fontSizeSp,
+                lineSpacing = s.lineSpacing,
+                eyeCare = s.eyeCare,
                 themeMode = s.themeMode,
                 viewMode = s.viewMode,
                 sortOrder = s.sortOrder,
@@ -1405,10 +1462,6 @@ class DocumentsViewModel(
      */
     private fun refreshRecentDocs() {
         val s = _state.value
-        if (s.recents.isEmpty()) {
-            _state.update { it.copy(recentDocs = emptyList()) }
-            return
-        }
         if (!s.indexReady) {
             val placeholder = s.recents.map { recent ->
                 RecentDocument(entry = fileEntry(recent.path), openedAt = recent.openedAt)
@@ -1436,7 +1489,26 @@ class DocumentsViewModel(
             }
         }
         if (keptRecents.size != s.recents.size) recentStore.save(keptRecents)
-        _state.update { it.copy(recents = keptRecents, recentDocs = docs) }
+        val keptFavorites = ArrayList<FavoriteEntry>()
+        val favDocs = ArrayList<RecentDocument>()
+        for (fav in s.favorites) {
+            val doc = byPath[fav.path]
+            when {
+                doc != null -> {
+                    keptFavorites += fav
+                    favDocs += RecentDocument(doc, fav.addedAt)
+                }
+
+                repository.exists(fav.path) -> {
+                    keptFavorites += fav
+                    favDocs += RecentDocument(fileEntry(fav.path), fav.addedAt)
+                }
+
+                else -> Unit
+            }
+        }
+        if (keptFavorites.size != s.favorites.size) runCatching { favoriteStore.save(keptFavorites) }
+        _state.update { it.copy(recents = keptRecents, recentDocs = docs, favorites = keptFavorites, favoriteDocs = favDocs) }
     }
 
     companion object {
@@ -1454,6 +1526,7 @@ class DocumentsViewModel(
                     documentFiles = container.documentFiles,
                     thumbnailLoader = container.thumbnailLoader,
                     fullTextStore = container.fullTextStore,
+                    favoriteStore = container.favoriteStore,
                 )
             }
         }

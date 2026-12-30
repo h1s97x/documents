@@ -100,9 +100,13 @@ fun DocumentsApp(
         if (state.settingsOpen) {
             ReaderSettingsSheet(
                 fontSizeSp = state.fontSizeSp,
+                lineSpacing = state.lineSpacing,
+                eyeCare = state.eyeCare,
                 themeMode = state.themeMode,
                 onDecreaseFontSize = viewModel::decreaseFontSize,
                 onIncreaseFontSize = viewModel::increaseFontSize,
+                onLineSpacing = viewModel::setLineSpacing,
+                onEyeCare = viewModel::setEyeCare,
                 onThemeMode = viewModel::setThemeMode,
                 onDismiss = viewModel::closeSettings,
             )
@@ -120,6 +124,8 @@ fun DocumentsApp(
                 onDelete = viewModel::deleteDocument,
                 onRename = viewModel::renameDocument,
                 onMoveToAppDir = viewModel::moveDocumentToAppDir,
+                isFavorite = state.favorites.any { it.path == infoEntry.path },
+                onToggleFavorite = viewModel::toggleFavorite,
             )
         }
     }

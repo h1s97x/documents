@@ -71,6 +71,8 @@ fun DocumentInfoSheet(
     onDelete: ((DocumentEntry) -> Unit)? = null,
     onRename: ((DocumentEntry, String) -> Unit)? = null,
     onMoveToAppDir: ((DocumentEntry) -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: ((DocumentEntry) -> Unit)? = null,
 ) {
     val palette = LocalDocumentsPalette.current
     val context = LocalContext.current
@@ -261,6 +263,17 @@ fun DocumentInfoSheet(
                 SecondaryPillButton(
                     text = "移到「我的文档」",
                     onClick = { onMoveToAppDir(entry) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (onToggleFavorite != null) {
+                Spacer(Modifier.height(10.dp))
+                SecondaryPillButton(
+                    text = if (isFavorite) "取消收藏" else "收藏到首页",
+                    onClick = {
+                        onToggleFavorite(entry)
+                        onDismiss()
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
