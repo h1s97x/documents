@@ -31,6 +31,7 @@ import com.zenkit.documents.domain.FullTextIndexStore
 import com.zenkit.documents.domain.InMemoryFavoriteStore
 import com.zenkit.documents.domain.InMemoryFullTextIndexStore
 import com.zenkit.documents.domain.InMemoryRecycleStore
+import com.zenkit.documents.domain.InMemorySearchHistoryStore
 import com.zenkit.documents.domain.LineSpacing
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
@@ -52,6 +53,8 @@ import com.zenkit.documents.domain.RecycleEntry
 import com.zenkit.documents.domain.RecycleList
 import com.zenkit.documents.domain.RecycleStore
 import com.zenkit.documents.domain.RenameCheck
+import com.zenkit.documents.domain.SearchHistory
+import com.zenkit.documents.domain.SearchHistoryStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.SourceGroup
@@ -176,6 +179,8 @@ data class DocumentsUiState(
     val visible: List<DocumentEntry> = emptyList(),
     val counts: Map<CategoryFilter, Int> = emptyMap(),
     val query: String = "",
+    /** 搜索页的最近搜索词（最近使用在前，最多 [SearchHistory.LIMIT] 条）。 */
+    val recentSearches: List<String> = emptyList(),
     val filter: CategoryFilter = CategoryFilter.ALL,
     val sortOrder: SortOrder = SortOrder.MODIFIED_DESC,
     /** 是否在当前排序方式的默认方向基础上整体倒序。 */
@@ -254,6 +259,7 @@ class DocumentsViewModel(
     private val thumbnailLoader: ThumbnailLoader = NoThumbnailLoader,
     private val fullTextStore: FullTextIndexStore = InMemoryFullTextIndexStore(),
     private val favoriteStore: FavoriteStore = InMemoryFavoriteStore(),
+    private val searchHistoryStore: SearchHistoryStore = InMemorySearchHistoryStore(),
 ) : ViewModel() {
 
     private val workScope: CoroutineScope = scope ?: viewModelScope
@@ -322,7 +328,19 @@ class DocumentsViewModel(
         } catch (_: Exception) {
             emptyList()
         }
-        _state.update { it.copy(recents = storedRecents, recycle = storedRecycle, favorites = storedFavorites) }
+        val storedSearches = try {
+            searchHistoryStore.load()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        _state.update {
+            it.copy(
+                recents = storedRecents,
+                recycle = storedRecycle,
+                favorites = storedFavorites,
+                recentSearches = storedSearches.take(SearchHistory.LIMIT),
+            )
+        }
         refreshRecentDocs()
     }
 
@@ -445,6 +463,40 @@ class DocumentsViewModel(
     }
 
     fun clearQuery() = onQueryChange("")
+
+    /** 记录一次搜索：去重后置顶持久化；默认记录当前搜索框里的关键词。 */
+    fun recordSearch(rawQuery: String = _state.value.query) {
+        val next = SearchHistory.add(_state.value.recentSearches, rawQuery)
+        if (next == _state.value.recentSearches) return
+        runCatching { searchHistoryStore.save(next) }
+        _state.update { it.copy(recentSearches = next) }
+    }
+
+    /** 点选历史词：写入搜索框并立即触发搜索，同时置顶该词。 */
+    fun applyRecentSearch(query: String) {
+        val next = SearchHistory.add(_state.value.recentSearches, query)
+        if (next != _state.value.recentSearches) runCatching { searchHistoryStore.save(next) }
+        _state.update { derive(it.copy(query = query, recentSearches = next)) }
+    }
+
+    fun removeRecentSearch(query: String) {
+        val next = SearchHistory.remove(_state.value.recentSearches, query)
+        if (next == _state.value.recentSearches) return
+        runCatching { searchHistoryStore.save(next) }
+        _state.update { it.copy(recentSearches = next) }
+    }
+
+    fun clearSearchHistory() {
+        if (_state.value.recentSearches.isEmpty()) return
+        runCatching { searchHistoryStore.save(emptyList()) }
+        _state.update { it.copy(recentSearches = emptyList()) }
+    }
+
+    /** 从搜索结果直接打开文档：先把当前关键词记入最近搜索，再走正常打开流程。 */
+    fun openSearchResult(entry: DocumentEntry) {
+        recordSearch()
+        openDocument(entry)
+    }
 
     fun setFilter(filter: CategoryFilter) {
         if (_state.value.filter == filter) return
@@ -1527,6 +1579,7 @@ class DocumentsViewModel(
                     thumbnailLoader = container.thumbnailLoader,
                     fullTextStore = container.fullTextStore,
                     favoriteStore = container.favoriteStore,
+                    searchHistoryStore = container.searchHistoryStore,
                 )
             }
         }

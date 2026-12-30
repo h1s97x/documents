@@ -10,6 +10,7 @@ import com.zenkit.documents.domain.ReadingPositionStore
 import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.RecycleBin
 import com.zenkit.documents.domain.RecycleStore
+import com.zenkit.documents.domain.SearchHistoryStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.ThumbnailDiskCache
 import com.zenkit.documents.domain.ThumbnailLoader
@@ -32,4 +33,5 @@ class AppContainer(context: Context) {
     val thumbnailLoader: ThumbnailLoader by lazy { LocalThumbnailLoader(thumbnailCache) }
     val fullTextStore: FullTextIndexStore by lazy { LocalFullTextIndexStore(File(appContext.cacheDir, "fulltext-index.tsv")) }
     val favoriteStore: FavoriteStore by lazy { SharedPrefsFavoriteStore(appContext) }
+    val searchHistoryStore: SearchHistoryStore by lazy { SharedPrefsSearchHistoryStore(appContext) }
 }

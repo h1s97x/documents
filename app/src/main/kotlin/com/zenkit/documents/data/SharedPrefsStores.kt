@@ -17,6 +17,8 @@ import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.RecycleCodec
 import com.zenkit.documents.domain.RecycleEntry
 import com.zenkit.documents.domain.RecycleStore
+import com.zenkit.documents.domain.SearchHistoryCodec
+import com.zenkit.documents.domain.SearchHistoryStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.ThemeMode
@@ -81,6 +83,21 @@ class SharedPrefsFavoriteStore(context: Context) : FavoriteStore {
     private companion object {
         const val PREFS_NAME = "documents_favorites"
         const val KEY_FAVORITES = "favorites_v1"
+    }
+}
+
+class SharedPrefsSearchHistoryStore(context: Context) : SearchHistoryStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): List<String> = SearchHistoryCodec.decode(prefs.getString(KEY_HISTORY, "").orEmpty())
+
+    override fun save(entries: List<String>) {
+        prefs.edit().putString(KEY_HISTORY, SearchHistoryCodec.encode(entries)).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "documents_search"
+        const val KEY_HISTORY = "history_v1"
     }
 }
 

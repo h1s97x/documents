@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -782,6 +783,7 @@ fun SearchField(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
     requestFocus: Boolean = false,
+    onSearch: (() -> Unit)? = null,
 ) {
     val palette = LocalDocumentsPalette.current
     val focusRequester = remember { FocusRequester() }
@@ -847,6 +849,7 @@ fun SearchField(
                 cursorBrush = SolidColor(palette.accent),
                 interactionSource = interactionSource,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
             )
         }
         if (value.isNotEmpty()) {

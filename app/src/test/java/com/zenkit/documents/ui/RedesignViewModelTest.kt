@@ -10,6 +10,7 @@ import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.FavoriteEntry
 import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.InMemoryFavoriteStore
+import com.zenkit.documents.domain.InMemorySearchHistoryStore
 import com.zenkit.documents.domain.LineSpacing
 import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.ReaderSettings
@@ -301,6 +302,7 @@ class RedesignViewModelTest {
         thumbnailLoader: ThumbnailLoader? = null,
         settings: FakeSettingsStore = FakeSettingsStore(),
         favorites: InMemoryFavoriteStore = InMemoryFavoriteStore(),
+        searchHistory: InMemorySearchHistoryStore = InMemorySearchHistoryStore(),
     ): DocumentsViewModel = DocumentsViewModel(
         repository = repository,
         recentStore = recents,
@@ -315,6 +317,7 @@ class RedesignViewModelTest {
         documentFiles = files,
         thumbnailLoader = thumbnailLoader ?: FakeThumbnailLoader(null),
         favoriteStore = favorites,
+        searchHistoryStore = searchHistory,
     )
 
     private fun doc(name: String, size: Long = 100, modifiedAt: Long = 0, dir: String = ""): DocumentEntry =
@@ -1089,6 +1092,57 @@ class RedesignViewModelTest {
         restarted.refreshAccess()
         assertEquals(LineSpacing.RELAXED, restarted.state.value.lineSpacing)
         assertTrue(restarted.state.value.eyeCare)
+    }
+
+    @Test
+    fun searchHistoryRecordsDedupesPersistsAndReplays() {
+        val repo = FakeRepository()
+        repo.publish(listOf(doc("Annual_Report.pdf", modifiedAt = 300)))
+        val history = InMemorySearchHistoryStore()
+        val vm = newViewModel(repository = repo, searchHistory = history)
+        vm.refreshAccess()
+        vm.openSearch()
+        vm.onQueryChange("  report  ")
+        vm.recordSearch()
+        assertEquals(listOf("report"), vm.state.value.recentSearches)
+        assertEquals(listOf("report"), history.stored)
+
+        vm.onQueryChange("annual")
+        vm.recordSearch()
+        vm.onQueryChange("REPORT")
+        vm.recordSearch()
+        assertEquals(listOf("REPORT", "annual"), vm.state.value.recentSearches)
+
+        val restarted = newViewModel(repository = repo, searchHistory = history)
+        restarted.refreshAccess()
+        assertEquals(listOf("REPORT", "annual"), restarted.state.value.recentSearches)
+
+        restarted.onQueryChange("")
+        restarted.applyRecentSearch("annual")
+        assertEquals("annual", restarted.state.value.query)
+        assertEquals(listOf("annual", "REPORT"), restarted.state.value.recentSearches)
+        assertEquals(listOf("Annual_Report.pdf"), restarted.state.value.searchResults.map { it.name })
+
+        restarted.removeRecentSearch("annual")
+        assertEquals(listOf("REPORT"), restarted.state.value.recentSearches)
+        restarted.clearSearchHistory()
+        assertTrue(restarted.state.value.recentSearches.isEmpty())
+        assertTrue(history.stored.isEmpty())
+    }
+
+    @Test
+    fun openSearchResultRecordsQueryAndOpensDocument() {
+        val repo = FakeRepository()
+        repo.publish(listOf(doc("report.txt", modifiedAt = 300)))
+        val history = InMemorySearchHistoryStore()
+        val vm = newViewModel(repository = repo, searchHistory = history)
+        vm.refreshAccess()
+        vm.openSearch()
+        vm.onQueryChange("rep")
+        val entry = vm.state.value.searchResults.single()
+        vm.openSearchResult(entry)
+        assertEquals(listOf("rep"), vm.state.value.recentSearches)
+        assertEquals(Route.Reader(entry.path), vm.state.value.route)
     }
 
     @Test
