@@ -939,7 +939,7 @@ class RedesignViewModelTest {
         assertEquals(DocumentMutations.EXTERNAL_RENAME_HINT, vm.state.value.message)
 
         files.renameHandler = { _, _ -> FileOpResult.Failure("重命名失败，请检查存储权限后重试") }
-        vm.renameDocument(inner, "notes")
+        vm.renameDocument(inner, "改过")
         assertEquals("重命名失败，请检查存储权限后重试", vm.state.value.message)
         assertTrue(vm.state.value.documents.any { it.path == inner.path })
     }
@@ -968,7 +968,7 @@ class RedesignViewModelTest {
 
         val ext2 = doc("plan.docx", dir = "Download")
         repo.publish(repo.index.documents + ext2)
-        vm.refreshAccess()
+        vm.refresh()
         files.moveHandler = { FileOpResult.Failure("移动失败，请检查存储权限后重试") }
         vm.moveDocumentToAppDir(ext2)
         assertEquals("移动失败，请检查存储权限后重试", vm.state.value.message)
