@@ -197,6 +197,23 @@ class SearchHighlighterTest {
     }
 
     @Test
+    fun `highlights pinyin initials hits`() {
+        assertEquals("财务报告", markedText("2026财务报告.pdf", "cwbg"))
+        assertEquals(
+            listOf(
+                HighlightSegment("2026", false),
+                HighlightSegment("财务报告", true),
+                HighlightSegment(".pdf", false),
+            ),
+            SearchHighlighter.segments("2026财务报告.pdf", "CWbg"),
+        )
+        // 首字母子序列命中
+        assertEquals("总结", markedText("季度工作总结.docx", "zj"))
+        assertEquals("", markedText("周报.pdf", "yb"))
+        assertTrue(SearchHighlighter.segments("2026财务报告.pdf", "cwbg").joinToString("") { it.text } == "2026财务报告.pdf")
+    }
+
+    @Test
     fun `segments always reconstruct the original name`() {
         val names = listOf("a.txt", "Hello World.pdf", "季度总结_2026Q4.docx", "x")
         val queries = listOf("", "a", "hello", "2026", "总结", "q4", "zzz")

@@ -59,7 +59,7 @@ fun SearchScreen(
                 SearchField(
                     value = state.query,
                     onValueChange = viewModel::onQueryChange,
-                    hint = "搜索文件名",
+                    hint = "搜索文件名 / 拼音首字母",
                     onClear = viewModel::clearQuery,
                     modifier = Modifier.weight(1f),
                     requestFocus = true,
@@ -93,7 +93,7 @@ fun SearchScreen(
             when {
                 state.query.isBlank() -> EmptyState(
                     title = "输入文件名开始搜索",
-                    description = "支持文件名中的文字、字母模糊匹配，命中部分会高亮显示。",
+                    description = "支持文件名文字、字母模糊匹配与拼音首字母（如 cwbg 匹配「财务报告」），命中部分会高亮显示。",
                     modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
                     icon = DocIconKind.Search,
                 )

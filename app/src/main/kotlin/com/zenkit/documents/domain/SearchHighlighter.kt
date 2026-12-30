@@ -5,7 +5,7 @@ data class HighlightSegment(val text: String, val highlighted: Boolean)
 
 /**
  * 搜索命中高亮：与 [DocumentSearch] 的匹配规则一致——每个关键词先按子串（忽略大小写）标出全部出现位置，
- * 未按子串命中时再按字符顺序做子序列匹配并标出命中的字符。
+ * 未按子串命中时再按字符顺序做子序列匹配，仍未命中时按拼音首字母匹配并标出对应汉字。
  */
 object SearchHighlighter {
     fun segments(name: String, query: String): List<HighlightSegment> {
@@ -37,8 +37,12 @@ object SearchHighlighter {
                     }
                 }
                 if (t == lowerToken.length) {
+                    found = true
                     for (index in matched) marked[index] = true
                 }
+            }
+            if (!found) {
+                for (index in PinyinInitials.matchIndices(name, token)) marked[index] = true
             }
         }
         return merge(name, marked)

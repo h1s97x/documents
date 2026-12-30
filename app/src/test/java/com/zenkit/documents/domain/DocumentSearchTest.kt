@@ -39,10 +39,36 @@ class DocumentSearchTest {
         assertTrue(DocumentSearch.matches("ProjectPlan_2026.docx", "pp26"))
         // 顺序相反不命中
         assertFalse(DocumentSearch.matches("ProjectPlan_2026.docx", "62"))
-        // 只匹配文件名中真实出现的字符，不做拼音
-        assertFalse(DocumentSearch.matches("周报.pdf", "zb"))
+        // 拼音首字母：zb 命中「周报」，顺序相反或不相关不命中
+        assertTrue(DocumentSearch.matches("周报.pdf", "zb"))
+        assertFalse(DocumentSearch.matches("周报.pdf", "yb"))
         // 多关键词时子串与模糊可混用
         assertTrue(DocumentSearch.matches("2026年周报.pdf", "周报 26"))
+    }
+
+    @Test
+    fun matchesPinyinInitialsAndMixedTokens() {
+        assertTrue(DocumentSearch.matches("2026财务报告.pdf", "cwbg"))
+        assertTrue(DocumentSearch.matches("建筑工作报告.docx", "jzBG 报告"))
+        assertTrue(DocumentSearch.matches("季度总结.docx", "jdzj"))
+        assertFalse(DocumentSearch.matches("2026财务报告.pdf", "cwgg"))
+        assertFalse(DocumentSearch.matches("2026财务报告.pdf", "cwbgx"))
+        // 单字符不做拼音匹配，避免噪声
+        assertFalse(DocumentSearch.matches("周报.pdf", "z"))
+        assertEquals(
+            listOf("2026财务报告.pdf"),
+            DocumentSearch.filter(
+                listOf(doc("周报.pdf"), doc("2026财务报告.pdf"), doc("季度总结.docx")),
+                "cwbg 2026",
+            ).map { it.name },
+        )
+        assertEquals(
+            listOf("季度总结.docx"),
+            DocumentSearch.filter(
+                listOf(doc("周报.pdf"), doc("2026财务报告.pdf"), doc("季度总结.docx")),
+                "jdzj",
+            ).map { it.name },
+        )
     }
 
     @Test

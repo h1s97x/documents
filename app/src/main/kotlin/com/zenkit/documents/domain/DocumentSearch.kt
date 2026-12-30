@@ -9,22 +9,28 @@ object DocumentSearch {
 
     /**
      * 多关键词（空格分隔）全部命中文件名即匹配，忽略大小写。
-     * 每个关键词先按子串匹配，未命中时退化为模糊子序列匹配（关键词字符按顺序出现在文件名中）。
+     * 每个关键词依次尝试：子串匹配、模糊子序列匹配（字符按顺序出现）、拼音首字母匹配（如 cwbg 命中「财务报告」）。
      */
     fun matches(name: String, query: String): Boolean {
         val tokens = tokens(query)
         if (tokens.isEmpty()) return true
-        return matchesAll(name.lowercase(), tokens)
+        return matchesAll(name, tokens)
     }
 
     fun filter(docs: List<DocumentEntry>, query: String): List<DocumentEntry> {
         val tokens = tokens(query)
         if (tokens.isEmpty()) return docs
-        return docs.filter { doc -> matchesAll(doc.name.lowercase(), tokens) }
+        return docs.filter { doc -> matchesAll(doc.name, tokens) }
     }
 
-    private fun matchesAll(lowerName: String, tokens: List<String>): Boolean =
-        tokens.all { lowerName.contains(it) || isSubsequence(it, lowerName) }
+    private fun matchesAll(name: String, tokens: List<String>): Boolean {
+        val lowerName = name.lowercase()
+        return tokens.all { token ->
+            lowerName.contains(token) ||
+                isSubsequence(token, lowerName) ||
+                PinyinInitials.matchIndices(name, token).isNotEmpty()
+        }
+    }
 
     /** 关键词字符在文件名中按顺序出现即命中；单字符等价于子串匹配，直接跳过。 */
     private fun isSubsequence(needle: String, haystack: String): Boolean {
