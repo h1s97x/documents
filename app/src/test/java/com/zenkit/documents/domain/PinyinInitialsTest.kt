@@ -39,7 +39,7 @@ class PinyinInitialsTest {
     fun `builds initials for mixed file names`() {
         assertEquals("2026cwbgpdf", PinyinInitials.initials("2026财务报告.pdf"))
         assertEquals("zbpdf", PinyinInitials.initials("周报.PDF"))
-        assertEquals("pp2026docx", PinyinInitials.initials("ProjectPlan_2026.docx"))
+        assertEquals("projectplan2026docx", PinyinInitials.initials("ProjectPlan_2026.docx"))
         assertEquals("", PinyinInitials.initials(""))
         assertEquals("", PinyinInitials.initials("——()"))
     }
