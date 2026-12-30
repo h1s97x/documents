@@ -2,12 +2,16 @@ package com.zenkit.documents.data
 
 import android.content.Context
 import android.os.Environment
+import com.zenkit.documents.domain.DocumentClassifier
 import com.zenkit.documents.domain.DocumentIndex
+import com.zenkit.documents.domain.DocumentKind
+import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.DocumentScanner
 import com.zenkit.documents.domain.DocxFormatException
 import com.zenkit.documents.domain.DocxTextExtractor
 import com.zenkit.documents.domain.EncodingDetector
+import com.zenkit.documents.domain.FullTextIndex
 import com.zenkit.documents.domain.OfficeTextExtractor
 import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.PdfTextExtractor
@@ -126,6 +130,29 @@ class LocalDocumentRepository(
             PdfTextExtractor.extractOutline(file.readBytes())
         } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    override fun readSearchableText(path: String): String {
+        return try {
+            val file = File(path)
+            if (!file.isFile || file.length() <= 0 || file.length() > FullTextIndex.MAX_FILE_BYTES) return ""
+            val ext = DocumentPath.extensionOf(file.name)
+            val loaded: TextLoadResult? = when {
+                ext == "docx" -> readWordDocument(path)
+                ext == "rtf" -> readRtfDocument(path)
+                OfficeTextExtractor.supports(ext) -> readOfficeDocument(path)
+                ext == "pdf" -> {
+                    val pages = readPdfTextPages(path)
+                    if (pages.isEmpty()) null else TextLoadResult.Success(pages.joinToString("\n"), null, false)
+                }
+                DocumentClassifier.kindOf(file.name) == DocumentKind.TEXT ||
+                    DocumentClassifier.kindOf(file.name) == DocumentKind.MARKDOWN -> readTextDocument(path)
+                else -> null
+            }
+            (loaded as? TextLoadResult.Success)?.text.orEmpty()
+        } catch (_: Exception) {
+            ""
         }
     }
 

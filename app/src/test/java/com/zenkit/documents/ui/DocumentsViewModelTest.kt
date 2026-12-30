@@ -6,6 +6,8 @@ import com.zenkit.documents.domain.DocumentIndex
 import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.domain.DocumentRepository
 import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.FullTextIndexStore
+import com.zenkit.documents.domain.InMemoryFullTextIndexStore
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.MdInline
 import com.zenkit.documents.domain.PdfOutlineItem
@@ -59,6 +61,8 @@ class DocumentsViewModelTest {
         var pdfOutline: List<PdfOutlineItem> = emptyList()
         var outlineError: Exception? = null
         var outlineCalls = 0
+        val searchTexts = mutableMapOf<String, String>()
+        var searchTextCalls = 0
 
         fun publish(docs: List<DocumentEntry>, truncated: Boolean = false) {
             index = DocumentIndex(docs, truncated, docs.size)
@@ -108,6 +112,11 @@ class DocumentsViewModelTest {
             outlineCalls++
             outlineError?.let { throw it }
             return pdfOutline
+        }
+
+        override fun readSearchableText(path: String): String {
+            searchTextCalls++
+            return searchTexts[path].orEmpty()
         }
 
         override fun exists(path: String): Boolean = path in existing
@@ -176,6 +185,7 @@ class DocumentsViewModelTest {
         positions: FakePositionStore = FakePositionStore(),
         now: () -> Long = { 1_000L },
         thumbnails: FakeThumbnailLoader = FakeThumbnailLoader(),
+        fullTextStore: FullTextIndexStore = InMemoryFullTextIndexStore(),
     ): DocumentsViewModel = DocumentsViewModel(
         repository = repository,
         recentStore = recents,
@@ -186,6 +196,7 @@ class DocumentsViewModelTest {
         now = now,
         searchDebounceMs = 0L,
         thumbnailLoader = thumbnails,
+        fullTextStore = fullTextStore,
     )
 
     // ---------- 初始化、权限与扫描 ----------
@@ -1210,6 +1221,35 @@ class DocumentsViewModelTest {
 
         vm.back()
         assertNull(vm.state.value.pdfPages)
+    }
+
+    @Test
+    fun scanIndexesBodyTextForFullTextSearch() {
+        val repository = FakeRepository()
+        val note = doc("note.txt", size = 100)
+        val report = doc("预算说明.txt", size = 100)
+        repository.publish(listOf(note, report))
+        repository.searchTexts[note.path] = "本季度市场推广预算为十万元"
+        repository.searchTexts[report.path] = "预算说明正文"
+        val store = InMemoryFullTextIndexStore()
+        val vm = newViewModel(repository = repository, fullTextStore = store)
+        vm.refreshAccess()
+        assertEquals(2, store.stored.size)
+
+        vm.onQueryChange("推广 预算")
+        assertEquals(1, vm.state.value.bodyHits.size)
+        assertEquals(note.path, vm.state.value.bodyHits[0].entry.path)
+        assertTrue(vm.state.value.bodyHits[0].snippet.contains("推广"))
+
+        // 文件名已命中的条目不重复进入正文命中
+        vm.onQueryChange("预算说明")
+        assertTrue(vm.state.value.searchResults.any { it.path == report.path })
+        assertTrue(vm.state.value.bodyHits.none { it.entry.path == report.path })
+
+        // 再次刷新扫描时未变化的文档复用索引，不重复提取正文
+        val callsBefore = repository.searchTextCalls
+        vm.refresh()
+        assertEquals(callsBefore, repository.searchTextCalls)
     }
 
     @Test

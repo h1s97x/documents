@@ -150,6 +150,9 @@ data class PdfSearchState(
     val noTextLayer: Boolean = false,
 )
 
+/** 搜索页的正文命中：文档条目与正文摘要片段。 */
+data class BodyHit(val entry: DocumentEntry, val snippet: String)
+
 /** 单页应用的完整界面状态，由 [DocumentsViewModel] 的单个 StateFlow 暴露。 */
 data class DocumentsUiState(
     val hasAccess: Boolean = false,
@@ -197,6 +200,8 @@ data class DocumentsUiState(
     val availableCategories: List<TypeCategory> = listOf(TypeCategory.ALL),
     /** 搜索页结果：当前类型 chip + 关键词过滤后按修改时间倒序。 */
     val searchResults: List<DocumentEntry> = emptyList(),
+    /** 搜索页正文命中：文件名未命中、但文档正文包含全部关键词的条目与摘要片段。 */
+    val bodyHits: List<BodyHit> = emptyList(),
     /** 「管理」页按来源目录归组。 */
     val sourceGroups: List<SourceGroup> = emptyList(),
     /** 「我创建的文档」卡片展示的最近 3 个文档（位于应用文档目录内）。 */
@@ -226,6 +231,7 @@ class DocumentsViewModel(
     private val recycleStore: RecycleStore = InMemoryRecycleStore(),
     private val documentFiles: DocumentFiles = UnsupportedDocumentFiles,
     private val thumbnailLoader: ThumbnailLoader = NoThumbnailLoader,
+    private val fullTextStore: FullTextIndexStore = InMemoryFullTextIndexStore(),
 ) : ViewModel() {
 
     private val workScope: CoroutineScope = scope ?: viewModelScope
@@ -237,7 +243,11 @@ class DocumentsViewModel(
     private var readerJob: Job? = null
     private var searchJob: Job? = null
     private var outlineJob: Job? = null
+    private var fullTextJob: Job? = null
     private var indexValid = false
+
+    /** 全文索引（内存副本），随扫描结果增量更新并落盘。 */
+    private var fullTextEntries: List<FullTextEntry> = emptyList()
 
     /** 最近一次提取的 PDF 页面文本缓存（仅保留一个文档，避免重复解析）。 */
     private var cachedPdfPages: Pair<String, List<String>>? = null
@@ -273,6 +283,11 @@ class DocumentsViewModel(
             )
         }
         positions = positionStore.load()
+        fullTextEntries = try {
+            fullTextStore.load()
+        } catch (_: Exception) {
+            emptyList()
+        }
         val storedRecents = recentStore.load()
         val storedRecycle = recycleStore.load()
         _state.update { it.copy(recents = storedRecents, recycle = storedRecycle) }
@@ -338,6 +353,56 @@ class DocumentsViewModel(
                 )
             }
             refreshRecentDocs()
+            startFullTextIndexing(index.documents)
+        }
+    }
+
+    /**
+     * 后台增量重建全文索引：只处理 ≤ 1 MB 的已支持格式、最多 500 篇（按修改时间最新的优先），
+     * 大小与修改时间未变的文档复用旧条目，完成后写回缓存并在有关键词时刷新正文命中。
+     */
+    private fun startFullTextIndexing(docs: List<DocumentEntry>) {
+        fullTextJob?.cancel()
+        val eligible = docs
+            .filter { FullTextIndex.eligible(it) }
+            .sortedWith(compareByDescending<DocumentEntry> { it.modifiedAt }.thenBy { it.path })
+            .take(FullTextIndex.MAX_DOCUMENTS)
+        val existing = fullTextEntries.associateBy { it.path }
+        fullTextJob = workScope.launch {
+            val kept = ArrayList<FullTextEntry>(eligible.size)
+            for (entry in eligible) {
+                if (!isActive) return@launch
+                val old = existing[entry.path]
+                if (FullTextIndex.isFresh(entry, old)) {
+                    kept += old!!
+                    continue
+                }
+                val text = withContext(io) {
+                    try {
+                        repository.readSearchableText(entry.path)
+                    } catch (_: Exception) {
+                        ""
+                    }
+                }
+                if (!isActive) return@launch
+                val clipped = FullTextIndex.clip(text)
+                if (clipped.isNotEmpty()) {
+                    kept += FullTextEntry(entry.path, entry.size, entry.modifiedAt, clipped)
+                }
+            }
+            val next = kept.toList()
+            if (next != fullTextEntries) {
+                fullTextEntries = next
+                withContext(io) {
+                    try {
+                        fullTextStore.save(next)
+                    } catch (_: Exception) {
+                        // 缓存写失败不影响本次搜索结果
+                    }
+                }
+            }
+            if (!isActive) return@launch
+            _state.update { s -> if (s.query.isBlank()) s else derive(s) }
         }
     }
 
@@ -1113,6 +1178,7 @@ class DocumentsViewModel(
             SortOrder.MODIFIED_DESC,
         )
         val appDir = DocumentNaming.appDir(state.storageRoot)
+        val nameMatched = DocumentSearch.filter(categoryDocs, state.query).mapTo(HashSet()) { it.path }
         return state.copy(
             visible = DocumentSorter.visible(
                 docs = state.documents,
@@ -1126,12 +1192,28 @@ class DocumentsViewModel(
             availableCategories = TypeCategory.available(state.documents),
             dateGroups = DocumentDateGroups.group(categoryDocs, now()),
             searchResults = DocumentSearch.filter(categoryDocs, state.query),
+            bodyHits = bodyHitsFor(state, categoryDocs, nameMatched),
             sourceGroups = DocumentSourceGroups.group(state.documents, state.storageRoot, appDir),
             createdDocs = state.documents
                 .filter { DocumentNaming.isInside(it.path, appDir) }
                 .sortedWith(compareByDescending<DocumentEntry> { it.modifiedAt }.thenBy { it.name.lowercase() })
                 .take(3),
         )
+    }
+
+    /** 正文命中：限定在当前类型 chip 内，并排除文件名已命中的条目不重复展示。 */
+    private fun bodyHitsFor(
+        state: DocumentsUiState,
+        categoryDocs: List<DocumentEntry>,
+        nameMatched: Set<String>,
+    ): List<BodyHit> {
+        if (state.query.isBlank() || fullTextEntries.isEmpty()) return emptyList()
+        val allowed = categoryDocs.associateBy { it.path }
+        return FullTextIndex.search(fullTextEntries, state.query).mapNotNull { hit ->
+            if (hit.path in nameMatched) return@mapNotNull null
+            val entry = allowed[hit.path] ?: return@mapNotNull null
+            BodyHit(entry, hit.snippet)
+        }
     }
 
     private fun updateSettings(transform: (DocumentsUiState) -> DocumentsUiState) {
@@ -1212,6 +1294,7 @@ class DocumentsViewModel(
                     recycleStore = container.recycleStore,
                     documentFiles = container.documentFiles,
                     thumbnailLoader = container.thumbnailLoader,
+                    fullTextStore = container.fullTextStore,
                 )
             }
         }

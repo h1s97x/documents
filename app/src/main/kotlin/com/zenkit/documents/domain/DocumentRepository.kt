@@ -37,6 +37,9 @@ interface DocumentRepository {
     /** PDF 目录（书签）大纲，按先序返回；没有目录、加密或无法解析时返回空列表。 */
     fun readPdfOutline(path: String): List<PdfOutlineItem> = emptyList()
 
+    /** 供全文索引使用的正文纯文本（1 MB 以内的文本 / Office / PDF）；不支持或读取失败返回空串。 */
+    fun readSearchableText(path: String): String = ""
+
     fun exists(path: String): Boolean
 }
 

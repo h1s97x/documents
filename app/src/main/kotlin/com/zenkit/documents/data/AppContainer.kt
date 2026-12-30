@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import com.zenkit.documents.domain.DocumentFiles
 import com.zenkit.documents.domain.DocumentRepository
+import com.zenkit.documents.domain.FullTextIndexStore
 import com.zenkit.documents.domain.ReadingPositionStore
 import com.zenkit.documents.domain.RecentStore
 import com.zenkit.documents.domain.RecycleBin
@@ -28,4 +29,5 @@ class AppContainer(context: Context) {
     val documentFiles: DocumentFiles by lazy { LocalDocumentFiles(appContext, rootPath) }
     val thumbnailCache: ThumbnailDiskCache by lazy { ThumbnailDiskCache(File(appContext.cacheDir, "thumbs")) }
     val thumbnailLoader: ThumbnailLoader by lazy { LocalThumbnailLoader(thumbnailCache) }
+    val fullTextStore: FullTextIndexStore by lazy { LocalFullTextIndexStore(File(appContext.cacheDir, "fulltext-index.tsv")) }
 }
