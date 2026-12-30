@@ -35,10 +35,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zenkit.documents.data.DocumentShare
+import com.zenkit.documents.data.ShareResult
 import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentSourceClassifier
+import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocIcon
 import com.zenkit.documents.ui.components.DocIconKind
 import com.zenkit.documents.ui.components.DocumentsBackdrop
@@ -46,7 +51,9 @@ import com.zenkit.documents.ui.components.DocumentsLoading
 import com.zenkit.documents.ui.components.DocumentsSnackbarHost
 import com.zenkit.documents.ui.components.EmptyState
 import com.zenkit.documents.ui.components.HeaderIconButton
+import com.zenkit.documents.ui.components.SecondaryPillButton
 import com.zenkit.documents.ui.components.ThinDivider
+import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
 
@@ -71,27 +78,45 @@ fun HomeScreen(
     }
     var newSheetOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     DocumentsBackdrop {
         Scaffold(
             containerColor = Color.Transparent,
             snackbarHost = { DocumentsSnackbarHost(snackbarHostState) },
             bottomBar = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PillTabBar(
-                        current = state.tab,
-                        onSelect = viewModel::selectTab,
+                if (state.selectionMode) {
+                    SelectionActionBar(
+                        count = state.selectedPaths.size,
+                        onDelete = viewModel::deleteSelected,
+                        onShare = {
+                            val entries = state.documents.filter { it.path in state.selectedPaths }
+                            when (DocumentShare.shareMultiple(context, entries)) {
+                                ShareResult.LAUNCHED -> viewModel.exitSelection()
+                                ShareResult.MISSING -> viewModel.showMessage("选中的文件已不存在")
+                                ShareResult.NO_APP -> viewModel.showMessage("没有可用于分享的应用")
+                            }
+                        },
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(bottom = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PillTabBar(
+                            current = state.tab,
+                            onSelect = viewModel::selectTab,
+                        )
+                    }
                 }
             },
             floatingActionButton = {
-                NewFab(onClick = { newSheetOpen = true })
+                if (!state.selectionMode) {
+                    NewFab(onClick = { newSheetOpen = true })
+                }
             },
             floatingActionButtonPosition = androidx.compose.material3.FabPosition.End,
         ) { padding ->
@@ -100,25 +125,46 @@ fun HomeScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                HomeTopBar(
-                    title = if (state.tab == HomeTab.RECENT) "文档" else state.tab.label,
-                    menuOpen = menuOpen,
-                    onSearch = viewModel::openSearch,
-                    onMenuOpen = { menuOpen = true },
-                    onMenuDismiss = { menuOpen = false },
-                    onAbout = {
-                        menuOpen = false
-                        viewModel.openAbout()
-                    },
-                    onSettings = {
-                        menuOpen = false
-                        viewModel.openSettings()
-                    },
-                    onRefresh = {
-                        menuOpen = false
-                        viewModel.refresh()
-                    },
-                )
+                if (state.selectionMode) {
+                    val allSelected = state.categoryDocs.isNotEmpty() &&
+                        state.categoryDocs.all { it.path in state.selectedPaths }
+                    SelectionTopBar(
+                        selectedCount = state.selectedPaths.size,
+                        allSelected = allSelected,
+                        onToggleAll = {
+                            if (allSelected) {
+                                viewModel.selectPaths(emptyList())
+                            } else {
+                                viewModel.selectPaths(state.categoryDocs.map { it.path })
+                            }
+                        },
+                        onCancel = viewModel::exitSelection,
+                    )
+                } else {
+                    HomeTopBar(
+                        title = if (state.tab == HomeTab.RECENT) "文档" else state.tab.label,
+                        menuOpen = menuOpen,
+                        onSearch = viewModel::openSearch,
+                        onMenuOpen = { menuOpen = true },
+                        onMenuDismiss = { menuOpen = false },
+                        onAbout = {
+                            menuOpen = false
+                            viewModel.openAbout()
+                        },
+                        onSettings = {
+                            menuOpen = false
+                            viewModel.openSettings()
+                        },
+                        onRefresh = {
+                            menuOpen = false
+                            viewModel.refresh()
+                        },
+                        onMultiSelect = {
+                            menuOpen = false
+                            viewModel.enterSelection()
+                        },
+                    )
+                }
                 when (state.tab) {
                     HomeTab.RECENT -> RecentTabContent(state, viewModel)
                     HomeTab.TOOLS -> ToolsTabContent(
@@ -155,6 +201,7 @@ private fun HomeTopBar(
     onAbout: () -> Unit,
     onSettings: () -> Unit,
     onRefresh: () -> Unit,
+    onMultiSelect: () -> Unit,
 ) {
     val palette = LocalDocumentsPalette.current
     Row(
@@ -191,6 +238,10 @@ private fun HomeTopBar(
                 shape = DocumentsShapes.Card,
             ) {
                 DropdownMenuItem(
+                    text = { Text("多选文档", color = palette.text) },
+                    onClick = onMultiSelect,
+                )
+                DropdownMenuItem(
                     text = { Text("关于文档", color = palette.text) },
                     onClick = onAbout,
                 )
@@ -220,6 +271,78 @@ private fun HomeTopBar(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionTopBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onToggleAll: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "已选 $selectedCount 项",
+            style = MaterialTheme.typography.headlineSmall,
+            color = palette.text,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = if (allSelected) "取消全选" else "全选",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.accentText,
+            modifier = Modifier
+                .pressClickable(role = Role.Button, pressedScale = 0.94f, onClick = onToggleAll)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            maxLines = 1,
+        )
+        Text(
+            text = "完成",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.accentText,
+            modifier = Modifier
+                .pressClickable(role = Role.Button, pressedScale = 0.94f, onClick = onCancel)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SelectionActionBar(
+    count: Int,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SecondaryPillButton(
+            text = "移入回收站",
+            onClick = onDelete,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        AccentPillButton(
+            text = if (count > 0) "分享($count)" else "分享",
+            onClick = onShare,
+            enabled = count > 0,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -291,10 +414,17 @@ private fun RecentTabContent(state: DocumentsUiState, viewModel: DocumentsViewMo
                                 entry = entry,
                                 root = state.storageRoot,
                                 now = now,
-                                onClick = { viewModel.openDocument(entry) },
-                                onMore = { viewModel.showInfo(entry) },
+                                onClick = {
+                                    if (state.selectionMode) {
+                                        viewModel.toggleSelection(entry.path)
+                                    } else {
+                                        viewModel.openDocument(entry)
+                                    }
+                                },
+                                onMore = { if (!state.selectionMode) viewModel.showInfo(entry) },
                                 thumbPath = state.thumbs[entry.path],
                                 onNeedThumbnail = viewModel::ensureThumbnail,
+                                selected = if (state.selectionMode) entry.path in state.selectedPaths else null,
                             )
                         }
                     }

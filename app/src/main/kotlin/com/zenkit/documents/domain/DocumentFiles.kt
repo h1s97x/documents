@@ -34,6 +34,12 @@ interface DocumentFiles {
 
     fun readPlainText(path: String): PlainTextResult
 
+    /** 重命名「我的文档」内的文件：保留扩展名、重名自动追加序号，成功返回新路径与文件名。 */
+    fun renameDocument(path: String, newName: String): FileOpResult = FileOpResult.Failure("暂不支持重命名")
+
+    /** 把外部目录的文档移入「我的文档」：重名自动追加序号，成功返回新路径与文件名。 */
+    fun moveToAppDir(path: String): FileOpResult = FileOpResult.Failure("暂不支持移动")
+
     companion object {
         /** 编辑器整文载入文本框的大小上限，超过时提示无法编辑。 */
         const val MAX_EDIT_BYTES = 4L * 1024 * 1024

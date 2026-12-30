@@ -3,6 +3,7 @@ package com.zenkit.documents.ui
 import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.DocumentFiles
 import com.zenkit.documents.domain.DocumentIndex
+import com.zenkit.documents.domain.DocumentMutations
 import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.DocumentRepository
@@ -175,6 +176,10 @@ class RedesignViewModelTest {
         var imagePdfHandler: (List<String>) -> FileOpResult = { FileOpResult.Failure("未设置") }
         var writeHandler: ((String?, String, String) -> FileOpResult)? = null
         var readHandler: ((String) -> PlainTextResult)? = null
+        var renameHandler: ((String, String) -> FileOpResult)? = null
+        var moveHandler: ((String) -> FileOpResult)? = null
+        val renameCalls = mutableListOf<Pair<String, String>>()
+        val moveCalls = mutableListOf<String>()
         val importUris = mutableListOf<String>()
         val textPdfUris = mutableListOf<String>()
         val imagePdfCalls = mutableListOf<List<String>>()
@@ -205,6 +210,44 @@ class RedesignViewModelTest {
         override fun createImagePdf(uris: List<String>): FileOpResult {
             imagePdfCalls += uris
             return imagePdfHandler(uris)
+        }
+
+        override fun renameDocument(path: String, newName: String): FileOpResult {
+            renameCalls += path to newName
+            renameHandler?.let { return it(path, newName) }
+            val old = repo.index.documents.firstOrNull { it.path == path } ?: return FileOpResult.Failure("文件已不存在")
+            val parent = DocumentPath.parentOf(path)
+            val siblings = repo.index.documents
+                .filter { DocumentPath.parentOf(it.path) == parent && it.path != path }
+                .map { it.name }
+            val unique = DocumentNaming.uniqueName(DocumentNaming.sanitizeFileName(newName), siblings)
+            val target = "$parent/$unique"
+            relocate(old, target, unique)
+            return FileOpResult.Success(target, unique)
+        }
+
+        override fun moveToAppDir(path: String): FileOpResult {
+            moveCalls += path
+            moveHandler?.let { return it(path) }
+            val old = repo.index.documents.firstOrNull { it.path == path } ?: return FileOpResult.Failure("文件已不存在")
+            val siblings = repo.index.documents
+                .filter { DocumentNaming.isInside(it.path, appDir) }
+                .map { it.name }
+            val unique = DocumentNaming.uniqueName(old.name, siblings)
+            val target = "$appDir/$unique"
+            relocate(old, target, unique)
+            return FileOpResult.Success(target, unique)
+        }
+
+        private fun relocate(old: DocumentEntry, target: String, newName: String) {
+            repo.index = repo.index.copy(
+                documents = repo.index.documents.map {
+                    if (it.path == old.path) it.copy(path = target, name = newName) else it
+                },
+            )
+            repo.existing.remove(old.path)
+            repo.existing += target
+            texts[target] = texts.remove(old.path).orEmpty()
         }
 
         override fun writeTextFile(path: String?, name: String, content: String): FileOpResult {
@@ -851,6 +894,124 @@ class RedesignViewModelTest {
         vm.deleteDocument(pdf)
         assertTrue(vm.state.value.thumbs.isEmpty())
         assertEquals(1, loader.prepared.size)
+    }
+
+    @Test
+    fun renameInsideAppDirRemapsRecentsPositionsAndDropsStalePath() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }
+        files.appDir = appDir
+        val oldPath = "$appDir/草稿.txt"
+        val doc = files.addDoc(oldPath, "正文内容", 500L)
+        val recents = FakeRecentStore(listOf(RecentEntry(oldPath, 900L)))
+        val positions = FakePositionStore(listOf(ReadingPosition(oldPath, page = 2, scroll = 30)))
+        val vm = newViewModel(repository = repo, recents = recents, positions = positions, files = files)
+        vm.refreshAccess()
+        vm.showInfo(doc)
+
+        vm.renameDocument(doc, "年度总结")
+
+        val newPath = "$appDir/年度总结.txt"
+        val state = vm.state.value
+        assertEquals(listOf(oldPath to "年度总结.txt"), files.renameCalls)
+        assertNull(state.infoEntry)
+        assertEquals("已重命名为 年度总结.txt", state.message)
+        assertEquals(listOf(RecentEntry(newPath, 900L)), recents.stored)
+        assertEquals(listOf(newPath), positions.stored.map { it.path })
+        assertTrue(state.documents.any { it.path == newPath && it.name == "年度总结.txt" })
+        assertTrue(state.documents.none { it.path == oldPath })
+        assertEquals(listOf(newPath), state.recentDocs.map { it.entry.path })
+    }
+
+    @Test
+    fun renameRejectsExternalFilesAndReportsFailures() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }
+        files.appDir = appDir
+        val ext = doc("report.pdf", dir = "Download")
+        val inner = files.addDoc("$appDir/notes.txt", "文字", 500L)
+        repo.publish(repo.index.documents.filterNot { it.path == ext.path } + ext)
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.renameDocument(ext, "新名字")
+        assertTrue(files.renameCalls.isEmpty())
+        assertEquals(DocumentMutations.EXTERNAL_RENAME_HINT, vm.state.value.message)
+
+        files.renameHandler = { _, _ -> FileOpResult.Failure("重命名失败，请检查存储权限后重试") }
+        vm.renameDocument(inner, "notes")
+        assertEquals("重命名失败，请检查存储权限后重试", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.path == inner.path })
+    }
+
+    @Test
+    fun moveToAppDirRelocatesExternalDocumentAndGuardsDuplicates() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }
+        files.appDir = appDir
+        val ext = doc("report.pdf", dir = "Download")
+        repo.publish(listOf(ext))
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.moveDocumentToAppDir(ext)
+
+        val target = "$appDir/report.pdf"
+        assertEquals(listOf(ext.path), files.moveCalls)
+        assertEquals("已移动到「我的文档」：report.pdf", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.path == target })
+        assertTrue(vm.state.value.documents.none { it.path == ext.path })
+
+        vm.moveDocumentToAppDir(vm.state.value.documents.first { it.path == target })
+        assertEquals(1, files.moveCalls.size)
+        assertEquals(DocumentMutations.ALREADY_IN_APP_DIR, vm.state.value.message)
+
+        val ext2 = doc("plan.docx", dir = "Download")
+        repo.publish(repo.index.documents + ext2)
+        vm.refreshAccess()
+        files.moveHandler = { FileOpResult.Failure("移动失败，请检查存储权限后重试") }
+        vm.moveDocumentToAppDir(ext2)
+        assertEquals("移动失败，请检查存储权限后重试", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.path == ext2.path })
+    }
+
+    @Test
+    fun selectionModeTogglesSelectsAllAndDeletesBatch() {
+        val repo = FakeRepository()
+        val a = doc("a.pdf")
+        val b = doc("b.txt")
+        val c = doc("c.md")
+        repo.publish(listOf(a, b, c))
+        val bin = FakeRecycleBin(repo)
+        val store = FakeRecycleStore()
+        val vm = newViewModel(repository = repo, recycleBin = bin, recycleStore = store)
+        vm.refreshAccess()
+
+        vm.toggleSelection(a.path)
+        assertTrue(vm.state.value.selectedPaths.isEmpty())
+
+        vm.enterSelection()
+        assertTrue(vm.state.value.selectionMode)
+        vm.toggleSelection(a.path)
+        vm.toggleSelection(b.path)
+        assertEquals(setOf(a.path, b.path), vm.state.value.selectedPaths)
+        vm.toggleSelection(a.path)
+        assertEquals(setOf(b.path), vm.state.value.selectedPaths)
+        vm.selectPaths(listOf(a.path, c.path))
+        assertEquals(setOf(a.path, c.path), vm.state.value.selectedPaths)
+
+        vm.back()
+        assertFalse(vm.state.value.selectionMode)
+        assertTrue(vm.state.value.selectedPaths.isEmpty())
+
+        vm.enterSelection(b.path)
+        assertEquals(setOf(b.path), vm.state.value.selectedPaths)
+        vm.selectPaths(listOf(a.path, c.path))
+        vm.deleteSelected()
+        assertFalse(vm.state.value.selectionMode)
+        assertEquals(2, store.stored.size)
+        assertTrue(vm.state.value.documents.none { it.path == a.path || it.path == c.path })
+        assertTrue(vm.state.value.documents.any { it.path == b.path })
     }
 
     @Test

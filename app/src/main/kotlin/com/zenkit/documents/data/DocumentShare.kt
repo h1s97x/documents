@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import com.zenkit.documents.domain.DocumentClassifier
 import com.zenkit.documents.domain.DocumentEntry
@@ -28,6 +29,28 @@ object DocumentShare {
             putExtra(Intent.EXTRA_SUBJECT, entry.name)
             // ClipData 保证授权能随 chooser 传递给最终接收的应用（Android 4.1+ 推荐做法）
             clipData = ClipData.newRawUri(entry.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return launchChooser(context, send, "分享文档")
+    }
+
+    /** 多选批量分享：把多个文件 URI 以 ACTION_SEND_MULTIPLE 一次性授权给目标应用。 */
+    fun shareMultiple(context: Context, entries: List<DocumentEntry>): ShareResult {
+        if (entries.isEmpty()) return ShareResult.MISSING
+        val uris = ArrayList<Uri>()
+        for (entry in entries) {
+            val file = File(entry.path)
+            if (!file.isFile) continue
+            uris += contentUri(context, file) ?: continue
+        }
+        if (uris.isEmpty()) return ShareResult.MISSING
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "*/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            putExtra(Intent.EXTRA_SUBJECT, "${entries.size} 个文档")
+            clipData = ClipData.newRawUri("documents", uris.first()).apply {
+                for (index in 1 until uris.size) addItem(ClipData.Item(uris[index]))
+            }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return launchChooser(context, send, "分享文档")

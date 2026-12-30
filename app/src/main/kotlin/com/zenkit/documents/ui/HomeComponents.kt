@@ -288,6 +288,7 @@ fun DocumentListRow(
     modifier: Modifier = Modifier,
     thumbPath: String? = null,
     onNeedThumbnail: (DocumentEntry) -> Unit = {},
+    selected: Boolean? = null,
 ) {
     val palette = LocalDocumentsPalette.current
     val source = DocumentSourceClassifier.classify(entry.path, root)
@@ -319,13 +320,39 @@ fun DocumentListRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        HeaderIconButton(
-            icon = DocIconKind.More,
-            contentDescription = "文件信息与操作",
-            onClick = onMore,
-            background = Color.Transparent,
-            tint = palette.muted,
-        )
+        if (selected != null) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(DocumentsShapes.Pill)
+                        .background(if (selected) palette.accent else palette.surfaceHigh)
+                        .border(1.dp, if (selected) palette.accent else palette.hairline, DocumentsShapes.Pill),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        DocIcon(
+                            kind = DocIconKind.Check,
+                            contentDescription = "已选中",
+                            modifier = Modifier.size(14.dp),
+                            tint = palette.onAccent,
+                            strokeWidth = 2.4.dp,
+                        )
+                    }
+                }
+            }
+        } else {
+            HeaderIconButton(
+                icon = DocIconKind.More,
+                contentDescription = "文件信息与操作",
+                onClick = onMore,
+                background = Color.Transparent,
+                tint = palette.muted,
+            )
+        }
     }
 }
 

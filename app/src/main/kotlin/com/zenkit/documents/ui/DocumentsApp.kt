@@ -118,6 +118,8 @@ fun DocumentsApp(
                     viewModel.openEditorFor(entry)
                 },
                 onDelete = viewModel::deleteDocument,
+                onRename = viewModel::renameDocument,
+                onMoveToAppDir = viewModel::moveDocumentToAppDir,
             )
         }
     }

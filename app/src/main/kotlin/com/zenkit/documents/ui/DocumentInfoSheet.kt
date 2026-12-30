@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -31,16 +33,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.zenkit.documents.data.DocumentShare
 import com.zenkit.documents.data.ShareResult
 import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.DocumentInfo
 import com.zenkit.documents.domain.DocumentKind
+import com.zenkit.documents.domain.DocumentMutations
+import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocumentBadge
 import com.zenkit.documents.ui.components.SecondaryPillButton
@@ -62,11 +68,14 @@ fun DocumentInfoSheet(
     onDismiss: () -> Unit,
     onEdit: ((DocumentEntry) -> Unit)? = null,
     onDelete: ((DocumentEntry) -> Unit)? = null,
+    onRename: ((DocumentEntry, String) -> Unit)? = null,
+    onMoveToAppDir: ((DocumentEntry) -> Unit)? = null,
 ) {
     val palette = LocalDocumentsPalette.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var hint by remember(entry.path) { mutableStateOf<String?>(null) }
+    var renameOpen by remember(entry.path) { mutableStateOf(false) }
 
     val items = remember(entry, storageRoot) {
         DocumentInfo.items(
@@ -228,6 +237,32 @@ fun DocumentInfoSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            val canRename = DocumentMutations.canRename(entry.path, storageRoot)
+            if (onRename != null) {
+                Spacer(Modifier.height(10.dp))
+                if (canRename) {
+                    SecondaryPillButton(
+                        text = "重命名",
+                        onClick = { renameOpen = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = DocumentMutations.EXTERNAL_RENAME_HINT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.muted,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+            if (onMoveToAppDir != null && DocumentMutations.canMoveToAppDir(entry.path, storageRoot)) {
+                Spacer(Modifier.height(10.dp))
+                SecondaryPillButton(
+                    text = "移到「我的文档」",
+                    onClick = { onMoveToAppDir(entry) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (onDelete != null) {
                 Spacer(Modifier.height(4.dp))
                 Box(
@@ -243,6 +278,98 @@ fun DocumentInfoSheet(
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.danger,
                         maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+    if (renameOpen && onRename != null) {
+        RenameDialog(
+            entry = entry,
+            onDismiss = { renameOpen = false },
+            onConfirm = { input ->
+                renameOpen = false
+                onRename(entry, input)
+                onDismiss()
+            },
+        )
+    }
+}
+
+/** 重命名弹窗：实时校验名称，未写扩展名时沿用原扩展名。 */
+@Composable
+private fun RenameDialog(
+    entry: DocumentEntry,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    var input by remember(entry.path) {
+        val ext = DocumentPath.extensionOf(entry.name)
+        val stem = if (ext.isEmpty()) entry.name else entry.name.removeSuffix(".$ext")
+        mutableStateOf(stem)
+    }
+    var error by remember(entry.path) { mutableStateOf<String?>(null) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = DocumentsShapes.Panel,
+            color = palette.surface,
+            border = BorderStroke(1.dp, palette.hairline),
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "重命名",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.text,
+                )
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(DocumentsShapes.Row)
+                        .background(palette.surfaceAlt)
+                        .border(1.dp, palette.hairline, DocumentsShapes.Row)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    BasicTextField(
+                        value = input,
+                        onValueChange = {
+                            input = it
+                            error = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.text),
+                        cursorBrush = SolidColor(palette.accent),
+                    )
+                }
+                if (error != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.danger,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    SecondaryPillButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    AccentPillButton(
+                        text = "保存",
+                        onClick = {
+                            when (val check = DocumentMutations.renamedName(entry.name, input)) {
+                                is DocumentMutations.RenameCheck.Ok -> onConfirm(check.name)
+                                is DocumentMutations.RenameCheck.Invalid -> error = check.message
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }

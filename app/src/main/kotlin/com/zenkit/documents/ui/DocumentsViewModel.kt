@@ -13,6 +13,7 @@ import com.zenkit.documents.domain.DocumentEntry
 import com.zenkit.documents.domain.DocumentFiles
 import com.zenkit.documents.domain.DocumentIndex
 import com.zenkit.documents.domain.DocumentKind
+import com.zenkit.documents.domain.DocumentMutations
 import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.DocumentRepository
@@ -21,6 +22,10 @@ import com.zenkit.documents.domain.DocumentSorter
 import com.zenkit.documents.domain.DocumentSourceGroups
 import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.FontSizeSpec
+import com.zenkit.documents.domain.FullTextEntry
+import com.zenkit.documents.domain.FullTextIndex
+import com.zenkit.documents.domain.FullTextIndexStore
+import com.zenkit.documents.domain.InMemoryFullTextIndexStore
 import com.zenkit.documents.domain.InMemoryRecycleStore
 import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
@@ -212,6 +217,10 @@ data class DocumentsUiState(
     val editor: EditorState? = null,
     /** 编辑器有未保存修改时按返回，弹出「放弃修改」确认。 */
     val discardConfirm: Boolean = false,
+    /** 是否处于多选批量操作模式（批量删除 / 分享）。 */
+    val selectionMode: Boolean = false,
+    /** 多选模式下已选中的文档路径。 */
+    val selectedPaths: Set<String> = emptySet(),
 )
 
 /**
@@ -257,6 +266,9 @@ class DocumentsViewModel(
 
     /** 正在移入回收站的文档路径，重复点击时直接忽略，避免同一文件被并发移动两次。 */
     private val deleteInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** 正在重命名 / 移动的文档路径，重复提交时忽略。 */
+    private val renameInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** 已请求过缩略图的文档：path -> 「路径|大小|修改时间」签名，同一签名不重复请求（含失败）。 */
     private val thumbRequests: MutableMap<String, String> = ConcurrentHashMap()
@@ -518,7 +530,10 @@ class DocumentsViewModel(
 
     fun back() {
         val route = _state.value.route
-        if (route == Route.Home) return
+        if (route == Route.Home) {
+            if (_state.value.selectionMode) exitSelection()
+            return
+        }
         if (route == Route.Editor && _state.value.editor?.dirty == true) {
             _state.update { it.copy(discardConfirm = true) }
             return
@@ -964,6 +979,149 @@ class DocumentsViewModel(
                 is FileOpResult.Failure -> _state.update { it.copy(message = result.message) }
             }
         }
+    }
+
+    // ---------- 重命名 / 移动到「我的文档」 ----------
+
+    /**
+     * 重命名「我的文档」内的文件（重名自动追加序号）；成功后更新最近记录、阅读位置与当前路由。
+     * 外部目录文件受分区存储限制不做应用内改名，仅提示。
+     */
+    fun renameDocument(entry: DocumentEntry, input: String) {
+        val root = _state.value.storageRoot
+        if (!DocumentMutations.canRename(entry.path, root)) {
+            _state.update { it.copy(message = DocumentMutations.EXTERNAL_RENAME_HINT) }
+            return
+        }
+        val newName = when (val check = DocumentMutations.renamedName(entry.name, input)) {
+            is DocumentMutations.RenameCheck.Invalid -> {
+                _state.update { it.copy(message = check.message) }
+                return
+            }
+            is DocumentMutations.RenameCheck.Ok -> check.name
+        }
+        if (!renameInFlight.add(entry.path)) return
+        workScope.launch {
+            try {
+                val result = withContext(io) { documentFiles.renameDocument(entry.path, newName) }
+                if (!isActive) return@launch
+                when (result) {
+                    is FileOpResult.Success -> {
+                        remapPath(entry.path, result.path)
+                        _state.update { it.copy(infoEntry = null, message = "已重命名为 ${result.name}") }
+                        ensureIndex(force = true)
+                    }
+                    is FileOpResult.Failure -> _state.update { it.copy(message = result.message) }
+                }
+            } finally {
+                renameInFlight.remove(entry.path)
+            }
+        }
+    }
+
+    /** 把外部目录的文档移动到「我的文档」（重名自动追加序号）。 */
+    fun moveDocumentToAppDir(entry: DocumentEntry) {
+        val root = _state.value.storageRoot
+        if (!DocumentMutations.canMoveToAppDir(entry.path, root)) {
+            _state.update { it.copy(message = DocumentMutations.ALREADY_IN_APP_DIR) }
+            return
+        }
+        if (!renameInFlight.add(entry.path)) return
+        workScope.launch {
+            try {
+                val result = withContext(io) { documentFiles.moveToAppDir(entry.path) }
+                if (!isActive) return@launch
+                when (result) {
+                    is FileOpResult.Success -> {
+                        remapPath(entry.path, result.path)
+                        _state.update { it.copy(infoEntry = null, message = "已移动到「我的文档」：${result.name}") }
+                        ensureIndex(force = true)
+                    }
+                    is FileOpResult.Failure -> _state.update { it.copy(message = result.message) }
+                }
+            } finally {
+                renameInFlight.remove(entry.path)
+            }
+        }
+    }
+
+    /** 文件改名或移动后同步内存与持久化里的路径引用，避免最近记录 / 阅读位置 / 当前阅读器指向旧路径。 */
+    private fun remapPath(oldPath: String, newPath: String) {
+        if (oldPath == newPath) return
+        val updatedRecents = _state.value.recents.map { if (it.path == oldPath) it.copy(path = newPath) else it }
+        if (updatedRecents != _state.value.recents) recentStore.save(updatedRecents)
+        val updatedPositions = positions.map {
+            if (it.path == oldPath) ReadingPosition(path = newPath, page = it.page, scroll = it.scroll) else it
+        }
+        if (updatedPositions != positions) {
+            positions = updatedPositions
+            positionStore.save(positions)
+        }
+        if (cachedPdfPages?.first == oldPath) cachedPdfPages = null
+        if (searchTextCache?.first == oldPath) searchTextCache = null
+        if (fullTextEntries.any { it.path == oldPath }) {
+            fullTextEntries = fullTextEntries.filterNot { it.path == oldPath }
+            runCatching { fullTextStore.save(fullTextEntries) }
+        }
+        thumbRequests.remove(oldPath)
+        val route = _state.value.route
+        val leavesDoc = (route as? Route.Reader)?.path == oldPath || (route as? Route.PdfReader)?.path == oldPath
+        _state.update { s ->
+            derive(
+                s.copy(
+                    recents = updatedRecents,
+                    thumbs = s.thumbs - oldPath,
+                    route = if (leavesDoc) Route.Home else s.route,
+                    reader = if (leavesDoc) null else s.reader,
+                    resumePosition = if (leavesDoc) null else s.resumePosition,
+                    pdfSearch = if (leavesDoc) null else s.pdfSearch,
+                    pdfOutline = if (leavesDoc) emptyList() else s.pdfOutline,
+                    pdfPages = if (leavesDoc) null else s.pdfPages,
+                ),
+            )
+        }
+        refreshRecentDocs()
+    }
+
+    // ---------- 多选批量操作 ----------
+
+    /** 进入多选模式；[path] 为空时先进入空选状态，由列表点击勾选。 */
+    fun enterSelection(path: String? = null) {
+        val docs = _state.value.documents
+        val valid = path?.takeIf { p -> docs.any { it.path == p } }
+        _state.update { it.copy(selectionMode = true, selectedPaths = setOfNotNull(valid)) }
+    }
+
+    fun toggleSelection(path: String) {
+        _state.update { s ->
+            if (!s.selectionMode) return@update s
+            val next = if (path in s.selectedPaths) s.selectedPaths - path else s.selectedPaths + path
+            s.copy(selectedPaths = next)
+        }
+    }
+
+    fun selectPaths(paths: List<String>) {
+        _state.update { s ->
+            if (!s.selectionMode) s else s.copy(selectedPaths = paths.toSet())
+        }
+    }
+
+    fun exitSelection() {
+        _state.update { it.copy(selectionMode = false, selectedPaths = emptySet()) }
+    }
+
+    /** 批量移入回收站：逐个复用单文件删除逻辑（各自防重入），随后退出多选。 */
+    fun deleteSelected() {
+        val paths = _state.value.selectedPaths
+        if (paths.isEmpty()) return
+        val entries = _state.value.documents.filter { it.path in paths }
+        exitSelection()
+        entries.forEach { deleteDocument(it) }
+    }
+
+    /** 展示一次性提示（如批量分享失败原因）。 */
+    fun showMessage(text: String) {
+        _state.update { it.copy(message = text) }
     }
 
     // ---------- 删除进回收站 / 恢复 / 彻底删除 ----------

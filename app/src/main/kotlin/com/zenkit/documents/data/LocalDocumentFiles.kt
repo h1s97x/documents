@@ -128,6 +128,48 @@ class LocalDocumentFiles(
         }
     }
 
+    override fun renameDocument(path: String, newName: String): FileOpResult {
+        val source = File(path)
+        if (!source.isFile) return FileOpResult.Failure("文件已不存在，可能已被移动或删除")
+        val dir = source.parentFile ?: return FileOpResult.Failure("无法重命名该文件")
+        return try {
+            // 排除自身文件名后再做重名规避，避免大小写改名被误加序号
+            val siblings = dir.list()?.filterNot { it.equals(source.name, ignoreCase = true) }.orEmpty()
+            val finalName = DocumentNaming.uniqueName(DocumentNaming.sanitizeFileName(newName), siblings)
+            val target = File(dir, finalName)
+            if (!source.renameTo(target)) {
+                FileOpResult.Failure("重命名失败，请检查存储权限后重试")
+            } else {
+                FileOpResult.Success(DocumentPath.normalize(target.absolutePath), target.name)
+            }
+        } catch (_: Exception) {
+            FileOpResult.Failure("重命名失败，请检查存储权限后重试")
+        }
+    }
+
+    override fun moveToAppDir(path: String): FileOpResult {
+        val source = File(path)
+        if (!source.isFile) return FileOpResult.Failure("文件已不存在，可能已被移动或删除")
+        return try {
+            val dir = appDir()
+            if (source.parentFile?.canonicalPath == dir.canonicalPath) {
+                return FileOpResult.Failure("文件已在「我的文档」中")
+            }
+            val unique = DocumentNaming.uniqueName(
+                DocumentNaming.sanitizeFileName(source.name),
+                dir.list()?.toList().orEmpty(),
+            )
+            val target = File(dir, unique)
+            if (!source.renameTo(target)) {
+                FileOpResult.Failure("移动失败，请检查存储权限后重试")
+            } else {
+                FileOpResult.Success(DocumentPath.normalize(target.absolutePath), target.name)
+            }
+        } catch (_: Exception) {
+            FileOpResult.Failure("移动失败，请检查存储权限后重试")
+        }
+    }
+
     override fun createTextPdf(uri: String): FileOpResult {
         val parsed = Uri.parse(uri)
         val sourceName = queryDisplayName(parsed) ?: parsed.lastPathSegment?.substringAfterLast('/') ?: "文档.txt"
