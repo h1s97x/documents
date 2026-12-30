@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zenkit.documents.data.DocumentShare
 import com.zenkit.documents.data.ShareResult
+import com.zenkit.documents.domain.DocumentMutations
 import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentSourceClassifier
 import com.zenkit.documents.ui.components.AccentPillButton
@@ -91,6 +92,10 @@ fun HomeScreen(
                 if (state.selectionMode) {
                     SelectionActionBar(
                         count = state.selectedPaths.size,
+                        movableCount = state.documents.count {
+                            it.path in state.selectedPaths && DocumentMutations.canMoveToAppDir(it.path, state.storageRoot)
+                        },
+                        onMoveToAppDir = viewModel::moveSelectedToAppDir,
                         onDelete = viewModel::deleteSelected,
                         onShare = {
                             val entries = state.documents.filter { it.path in state.selectedPaths }
@@ -324,28 +329,38 @@ private fun SelectionTopBar(
 @Composable
 private fun SelectionActionBar(
     count: Int,
+    movableCount: Int,
+    onMoveToAppDir: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SecondaryPillButton(
-            text = "移入回收站",
-            onClick = onDelete,
-            modifier = Modifier.weight(1f),
+            text = if (movableCount > 0) "移到「我的文档」($movableCount)" else "移到「我的文档」",
+            onClick = onMoveToAppDir,
+            enabled = movableCount > 0,
+            modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.width(10.dp))
-        AccentPillButton(
-            text = if (count > 0) "分享($count)" else "分享",
-            onClick = onShare,
-            enabled = count > 0,
-            modifier = Modifier.weight(1f),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SecondaryPillButton(
+                text = "移入回收站",
+                onClick = onDelete,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            AccentPillButton(
+                text = if (count > 0) "分享($count)" else "分享",
+                onClick = onShare,
+                enabled = count > 0,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

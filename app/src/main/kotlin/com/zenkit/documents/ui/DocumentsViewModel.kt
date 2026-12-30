@@ -1221,6 +1221,53 @@ class DocumentsViewModel(
         entries.forEach { deleteDocument(it) }
     }
 
+    /** 批量把选中的外部文档移到「我的文档」：已在其中的跳过，结束后汇总提示并退出多选。 */
+    fun moveSelectedToAppDir() {
+        val s = _state.value
+        val selected = s.documents.filter { it.path in s.selectedPaths }
+        if (selected.isEmpty()) {
+            exitSelection()
+            return
+        }
+        val movable = selected.filter { DocumentMutations.canMoveToAppDir(it.path, s.storageRoot) }
+        exitSelection()
+        if (movable.isEmpty()) {
+            _state.update { it.copy(message = "选中的文件已在「我的文档」中") }
+            return
+        }
+        val skipped = selected.size - movable.size
+        workScope.launch {
+            var moved = 0
+            var failed = 0
+            for (entry in movable) {
+                if (!renameInFlight.add(entry.path)) {
+                    failed++
+                    continue
+                }
+                try {
+                    val result = withContext(io) { documentFiles.moveToAppDir(entry.path) }
+                    if (!isActive) return@launch
+                    when (result) {
+                        is FileOpResult.Success -> {
+                            remapPath(entry.path, result.path)
+                            moved++
+                        }
+                        is FileOpResult.Failure -> failed++
+                    }
+                } finally {
+                    renameInFlight.remove(entry.path)
+                }
+            }
+            val parts = buildList {
+                if (moved > 0) add("已移动 $moved 项到「我的文档」")
+                if (skipped > 0) add("$skipped 项已在「我的文档」跳过")
+                if (failed > 0) add("$failed 项移动失败")
+            }
+            _state.update { it.copy(message = parts.joinToString("，")) }
+            if (moved > 0) ensureIndex(force = true)
+        }
+    }
+
     /** 展示一次性提示（如批量分享失败原因）。 */
     fun showMessage(text: String) {
         _state.update { it.copy(message = text) }

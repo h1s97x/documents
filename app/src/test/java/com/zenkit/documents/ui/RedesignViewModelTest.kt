@@ -985,6 +985,58 @@ class RedesignViewModelTest {
     }
 
     @Test
+    fun moveSelectedToAppDirMovesExternalSkipsInternalAndReportsSummary() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }
+        files.appDir = appDir
+        val inner = files.addDoc("$appDir/inner.txt", "内部", 400L)
+        val extA = doc("a.pdf", dir = "Download")
+        val extB = doc("b.txt", dir = "Download")
+        repo.publish(listOf(inner, extA, extB))
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.enterSelection()
+        vm.selectPaths(listOf(inner.path, extA.path, extB.path))
+        vm.moveSelectedToAppDir()
+
+        assertFalse(vm.state.value.selectionMode)
+        assertTrue(vm.state.value.selectedPaths.isEmpty())
+        assertEquals(listOf(extA.path, extB.path), files.moveCalls)
+        assertEquals("已移动 2 项到「我的文档」，1 项已在「我的文档」跳过", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.path == "$appDir/a.pdf" })
+        assertTrue(vm.state.value.documents.any { it.path == "$appDir/b.txt" })
+        assertTrue(vm.state.value.documents.none { it.path == extA.path || it.path == extB.path })
+        assertTrue(vm.state.value.documents.any { it.path == inner.path })
+    }
+
+    @Test
+    fun moveSelectedToAppDirHandlesAllInternalAndFailures() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 1_000L }
+        files.appDir = appDir
+        val inner = files.addDoc("$appDir/inner.txt", "内部", 400L)
+        val ext = doc("a.pdf", dir = "Download")
+        repo.publish(listOf(inner, ext))
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.enterSelection()
+        vm.selectPaths(listOf(inner.path))
+        vm.moveSelectedToAppDir()
+        assertTrue(files.moveCalls.isEmpty())
+        assertFalse(vm.state.value.selectionMode)
+        assertEquals("选中的文件已在「我的文档」中", vm.state.value.message)
+
+        files.moveHandler = { FileOpResult.Failure("移动失败") }
+        vm.enterSelection()
+        vm.selectPaths(listOf(ext.path))
+        vm.moveSelectedToAppDir()
+        assertEquals("1 项移动失败", vm.state.value.message)
+        assertTrue(vm.state.value.documents.any { it.path == ext.path })
+    }
+
+    @Test
     fun selectionModeTogglesSelectsAllAndDeletesBatch() {
         val repo = FakeRepository()
         val a = doc("a.pdf")

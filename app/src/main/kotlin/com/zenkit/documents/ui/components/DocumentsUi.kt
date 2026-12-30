@@ -914,6 +914,7 @@ fun SecondaryPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val palette = LocalDocumentsPalette.current
     val fontScale = LocalDensity.current.fontScale
@@ -923,14 +924,14 @@ fun SecondaryPillButton(
             .clip(DocumentsShapes.Pill)
             .background(palette.surfaceHigh)
             .border(1.dp, palette.hairline, DocumentsShapes.Pill)
-            .pressClickable(role = Role.Button, pressedScale = 0.96f, onClick = onClick)
+            .pressClickable(enabled = enabled, role = Role.Button, pressedScale = 0.96f, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = palette.text,
+            color = if (enabled) palette.text else palette.muted,
             maxLines = 1,
             textAlign = TextAlign.Center,
         )
