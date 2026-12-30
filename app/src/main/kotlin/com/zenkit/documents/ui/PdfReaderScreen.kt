@@ -1,5 +1,8 @@
 package com.zenkit.documents.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -47,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +84,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -88,10 +93,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.zenkit.documents.data.DocumentShare
 import com.zenkit.documents.data.PdfSession
+import com.zenkit.documents.data.ShareResult
 import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.PdfOutlineItem
 import com.zenkit.documents.domain.PdfPageJump
+import com.zenkit.documents.domain.PdfPageText
 import com.zenkit.documents.domain.PdfSearchHit
 import com.zenkit.documents.ui.components.AccentPillButton
 import com.zenkit.documents.ui.components.DocIconKind
@@ -131,6 +139,7 @@ fun PdfReaderScreen(
     var searchOpen by remember(path) { mutableStateOf(false) }
     var jumpOpen by remember(path) { mutableStateOf(false) }
     var outlineOpen by remember(path) { mutableStateOf(false) }
+    var textOpen by remember(path) { mutableStateOf(false) }
     val initialPage = session?.let { opened ->
         (state.resumePosition?.page ?: 0).coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
     } ?: 0
@@ -154,6 +163,7 @@ fun PdfReaderScreen(
                 searchOpen = searchOpen,
                 onBack = viewModel::back,
                 onOutline = { outlineOpen = true },
+                onText = { textOpen = true },
                 onInfo = { viewModel.showInfoForPath(path) },
                 onToggleSearch = {
                     searchOpen = !searchOpen
@@ -227,6 +237,16 @@ fun PdfReaderScreen(
                 scope.launch { pagerState.animateScrollToPage(pageIndex) }
             },
             onDismiss = { jumpOpen = false },
+        )
+    }
+
+    if (textOpen && session != null && session.pageCount > 0) {
+        PdfTextSheet(
+            title = title,
+            pageIndex = pagerState.currentPage,
+            pageCount = session.pageCount,
+            pages = state.pdfPages,
+            onDismiss = { textOpen = false },
         )
     }
 
@@ -352,6 +372,7 @@ private fun PdfTopBar(
     searchOpen: Boolean,
     onBack: () -> Unit,
     onOutline: () -> Unit,
+    onText: () -> Unit,
     onInfo: () -> Unit,
     onToggleSearch: () -> Unit,
 ) {
@@ -389,6 +410,12 @@ private fun PdfTopBar(
             icon = DocIconKind.List,
             contentDescription = "目录与页面缩略图",
             onClick = onOutline,
+        )
+        Spacer(Modifier.width(4.dp))
+        HeaderIconButton(
+            icon = DocIconKind.Text,
+            contentDescription = "选择并复制本页文字",
+            onClick = onText,
         )
         Spacer(Modifier.width(4.dp))
         HeaderIconButton(
@@ -594,6 +621,156 @@ private fun PdfThumbGridItem(
             maxLines = 1,
         )
     }
+}
+
+/** 当前页文字面板：可长按选中部分文字复制，也可一键复制整页或经系统分享。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PdfTextSheet(
+    title: String,
+    pageIndex: Int,
+    pageCount: Int,
+    pages: List<String>?,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalDocumentsPalette.current
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var hint by remember(pageIndex, pages) { mutableStateOf<String?>(null) }
+    val text = PdfPageText.pageOf(pages, pageIndex)
+    val clipboardText = PdfPageText.clipboardText(title, pageIndex, pageCount, text)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surface,
+        contentColor = palette.text,
+        scrimColor = palette.scrim,
+        shape = DocumentsShapes.Sheet,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(DocumentsShapes.Pill)
+                    .background(palette.muted.copy(alpha = 0.35f)),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 20.dp),
+        ) {
+            Text(
+                text = "本页文字 · 第 ${pageIndex + 1} 页 / 共 $pageCount 页",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.text,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "长按正文可选中部分文字复制；文字来自 PDF 文字层，扫描件可能没有文字。",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.muted,
+            )
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 360.dp),
+                shape = DocumentsShapes.Panel,
+                color = palette.surfaceAlt,
+                border = BorderStroke(1.dp, palette.hairline),
+            ) {
+                when {
+                    pages == null -> Box(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                color = palette.accent,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "正在提取本页文字…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.muted,
+                            )
+                        }
+                    }
+
+                    text.isEmpty() -> Box(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = PdfPageText.EMPTY_MESSAGE,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                        )
+                    }
+
+                    else -> SelectionContainer {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.text,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(14.dp),
+                        )
+                    }
+                }
+            }
+            if (hint != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = hint.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.danger,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                AccentPillButton(
+                    text = "复制整页",
+                    enabled = clipboardText.isNotEmpty(),
+                    onClick = {
+                        val copied = copyPlainText(context, "PDF 页面文字", clipboardText)
+                        hint = if (copied) {
+                            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) "已复制本页文字" else null
+                        } else {
+                            "复制失败，请重试"
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                SecondaryPillButton(
+                    text = "分享文字",
+                    onClick = {
+                        when (DocumentShare.shareText(context, "第 ${pageIndex + 1} 页文字", clipboardText)) {
+                            ShareResult.LAUNCHED -> onDismiss()
+                            ShareResult.MISSING -> hint = PdfPageText.EMPTY_MESSAGE
+                            ShareResult.NO_APP -> hint = "没有可用于分享的应用"
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private fun copyPlainText(context: Context, label: String, text: String): Boolean {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    return runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, text)) }.isSuccess
 }
 
 @Composable

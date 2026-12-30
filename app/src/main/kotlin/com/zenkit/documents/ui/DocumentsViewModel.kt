@@ -178,6 +178,8 @@ data class DocumentsUiState(
     val pdfSearch: PdfSearchState? = null,
     /** 当前打开 PDF 的目录大纲（先序，可能为空）；打开 PDF 后异步加载。 */
     val pdfOutline: List<PdfOutlineItem> = emptyList(),
+    /** 当前打开 PDF 的每页文字（供文本选择面板复制 / 分享）；尚未提取时为 null。 */
+    val pdfPages: List<String>? = null,
     val settingsOpen: Boolean = false,
     val infoEntry: DocumentEntry? = null,
     val message: String? = null,
@@ -239,6 +241,9 @@ class DocumentsViewModel(
 
     /** 最近一次提取的 PDF 页面文本缓存（仅保留一个文档，避免重复解析）。 */
     private var cachedPdfPages: Pair<String, List<String>>? = null
+
+    /** 全文索引提取时的最近一次正文缓存（path 到原始文本），删除 / 重命名文件后清空。 */
+    private var searchTextCache: Pair<String, String>? = null
 
     /** 正在移入回收站的文档路径，重复点击时直接忽略，避免同一文件被并发移动两次。 */
     private val deleteInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -419,6 +424,7 @@ class DocumentsViewModel(
                     resumePosition = resume,
                     pdfSearch = PdfSearchState(path = entry.path),
                     pdfOutline = emptyList(),
+                    pdfPages = null,
                 )
             }
             loadOutline(entry.path)
@@ -432,6 +438,7 @@ class DocumentsViewModel(
                     resumePosition = resume,
                     pdfSearch = null,
                     pdfOutline = emptyList(),
+                    pdfPages = null,
                 )
             }
             loadReader(entry)
@@ -457,23 +464,52 @@ class DocumentsViewModel(
         when (route) {
             Route.Search -> _state.update { derive(it.copy(route = Route.Home, query = "")) }
             Route.Editor -> _state.update { it.copy(route = Route.Home, editor = null, discardConfirm = false) }
-            else -> _state.update { it.copy(route = Route.Home, reader = null, resumePosition = null, pdfSearch = null, pdfOutline = emptyList()) }
+            else -> _state.update {
+                it.copy(
+                    route = Route.Home,
+                    reader = null,
+                    resumePosition = null,
+                    pdfSearch = null,
+                    pdfOutline = emptyList(),
+                    pdfPages = null,
+                )
+            }
         }
     }
 
-    /** 后台解析当前 PDF 的大纲；仅当仍停留在同一 PDF 阅读器时写回状态，解析失败视为没有目录。 */
+    /**
+     * 后台解析当前 PDF 的大纲与每页文字；仅当仍停留在同一 PDF 阅读器时写回状态。
+     * 解析失败视为没有目录 / 没有文字层，页面文字与页内搜索共用缓存。
+     */
     private fun loadOutline(path: String) {
         outlineJob?.cancel()
         outlineJob = workScope.launch {
-            val outline = withContext(io) {
-                try {
+            val (outline, pages) = withContext(io) {
+                val parsedOutline = try {
                     repository.readPdfOutline(path)
                 } catch (_: Exception) {
                     emptyList()
                 }
+                val cached = cachedPdfPages
+                val parsedPages = if (cached != null && cached.first == path) {
+                    cached.second
+                } else {
+                    val loaded = try {
+                        repository.readPdfTextPages(path)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    cachedPdfPages = path to loaded
+                    loaded
+                }
+                parsedOutline to parsedPages
             }
             _state.update { s ->
-                if ((s.route as? Route.PdfReader)?.path == path) s.copy(pdfOutline = outline) else s
+                if ((s.route as? Route.PdfReader)?.path == path) {
+                    s.copy(pdfOutline = outline, pdfPages = pages)
+                } else {
+                    s
+                }
             }
         }
     }
@@ -889,6 +925,7 @@ class DocumentsViewModel(
                 }
                 // 文件已移走，对应路径的 PDF 文本缓存随之失效，避免同一路径后续新文件复用旧内容
                 if (cachedPdfPages?.first == entry.path) cachedPdfPages = null
+                if (searchTextCache?.first == entry.path) searchTextCache = null
                 thumbRequests.remove(entry.path)
                 val s0 = _state.value
                 val newRecents = s0.recents.filterNot { it.path == entry.path }
@@ -912,6 +949,7 @@ class DocumentsViewModel(
                             ) Route.Home else s.route,
                             pdfSearch = if ((s.route as? Route.PdfReader)?.path == entry.path) null else s.pdfSearch,
                             pdfOutline = if ((s.route as? Route.PdfReader)?.path == entry.path) emptyList() else s.pdfOutline,
+                            pdfPages = if ((s.route as? Route.PdfReader)?.path == entry.path) null else s.pdfPages,
                             thumbs = s.thumbs - entry.path,
                             message = "已移入回收站：${entry.name}",
                         ),

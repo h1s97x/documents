@@ -33,6 +33,17 @@ object DocumentShare {
         return launchChooser(context, send, "分享文档")
     }
 
+    /** 分享纯文本（如 PDF 当前页文字），不涉及文件授权。 */
+    fun shareText(context: Context, subject: String, text: String): ShareResult {
+        if (text.isBlank()) return ShareResult.MISSING
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        return launchChooser(context, send, "分享文字")
+    }
+
     fun openWith(context: Context, entry: DocumentEntry): ShareResult {
         val file = File(entry.path)
         if (!file.isFile) return ShareResult.MISSING

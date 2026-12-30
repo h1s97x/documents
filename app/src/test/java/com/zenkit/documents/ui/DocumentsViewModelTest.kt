@@ -1190,6 +1190,29 @@ class DocumentsViewModelTest {
     }
 
     @Test
+    fun openingPdfLoadsOutlineAndPageTextOnceForSelection() {
+        val repository = FakeRepository()
+        val pdf = doc("report.pdf")
+        repository.publish(listOf(pdf))
+        repository.pdfOutline = listOf(PdfOutlineItem("第一章", 0, 0))
+        repository.pdfPages = listOf("第一页正文", "第二页正文")
+        val vm = newViewModel(repository = repository)
+        vm.refreshAccess()
+
+        vm.openDocument(pdf)
+        assertEquals(listOf(PdfOutlineItem("第一章", 0, 0)), vm.state.value.pdfOutline)
+        assertEquals(listOf("第一页正文", "第二页正文"), vm.state.value.pdfPages)
+        assertEquals(1, repository.pdfCalls)
+
+        vm.onPdfQueryChange("第二页")
+        assertEquals(1, repository.pdfCalls)
+        assertEquals(1, vm.state.value.pdfSearch!!.hits.size)
+
+        vm.back()
+        assertNull(vm.state.value.pdfPages)
+    }
+
+    @Test
     fun settingsSheetOpensAndCloses() {
         val vm = newViewModel()
         assertFalse(vm.state.value.settingsOpen)
