@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-31
+
+### Added
+
+- PDF 当前页文字选择与分享：阅读器顶栏新增文字选择按钮，底部弹层展示当前页提取文本（`PdfTextExtractor` 复用缓存），支持长按选中部分文字复制、一键「复制整页」与经系统选择器分享文字；无文字层、加密或损坏 PDF 给出对应提示。
+- 正文全文检索：新增 `FullTextIndex` / `InMemoryFullTextIndexStore` 与 `LocalFullTextIndexStore`，扫描后在后台复用现有纯文本 / Office / PDF 文本提取器为可读文档建立本地索引并落盘到应用缓存目录（单文件 ≤ 1 MB，最多 500 篇，按大小与修改时间失效）；搜索页文件名未命中时展示「正文命中」条目与关键词摘要片段，摘要片段用 `SearchHighlighter` 高亮命中词。
+- 重命名与移到「我的文档」：新增 `DocumentMutations`（`RenameCheck` 校验空白、非法字符、重名保留扩展名与未变化），文件信息弹层对 `Documents/我的文档` 内文档提供「重命名」，对外部目录文档提供「移到『我的文档』」（重名自动加序号）；改名 / 移动后同步更新收藏、最近记录、阅读位置并清理过期全文索引与缩略图缓存。
+- 多选批量操作：首页三点菜单新增「多选文档」，进入多选模式后顶栏显示已选数量、全选 / 取消全选 / 完成，底部操作栏支持批量移入回收站与批量分享（`DocumentShare.shareMultiple`，`ACTION_SEND_MULTIPLE` 只读授权多个文件）。
+- 阅读体验与收藏：阅读设置新增行距（紧凑 / 标准 / 宽松）与护眼模式（文本 / Markdown / Word 与 PDF 阅读页叠加淡暖色滤光），随设置持久化；新增 `FavoriteList` / `FavoriteCodec` / `SharedPrefsFavoriteStore`，文件信息弹层可收藏 / 取消收藏，首页「最近」页顶部新增「收藏」与「最近阅读」时间线卡片；收藏上限 100 条、收藏置顶，改名同步、删除与索引对齐时自动清理失效路径。
+
+### Verification
+
+- JVM 单元测试 280 项（44 个测试类）全部通过，`:app:assembleDebug` 构建成功（debug APK 10.6 MB，11,127,573 字节，versionName `0.0.4` / versionCode 4），`:app:ktlintCheck` 0 告警；新增 `PdfPageTextTest`、`FullTextIndexTest`、`DocumentMutationsTest`、`FavoritesTest` 与 ViewModel 重命名 / 移动 / 多选 / 收藏 / 行距护眼用例。
+- 本轮新增的 PDF 文字面板、正文全文检索、重命名 / 移动 / 多选批量操作、护眼 / 行距 / 收藏 / 最近阅读时间线均未上机 / 模拟器实测，真实提取准确度、索引性能、系统分享选择器与文件落盘行为留待统一验收（清单见 `TODO.md`「0.0.4 第二批」）。
+
 ## [0.0.3] - 2026-12-31
 
 ### Added
