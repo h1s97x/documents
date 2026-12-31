@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.0.7] - 2027-01-01
+
+### Added
+
+- CI 与覆盖率铺设（对齐 gallery / files / scanner / clock）：`.cnb.yml` 的 `main.push` 与新增 `main.pull_request` 作业均运行 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`、`:app:koverVerifyDebug`；`sync-to-github` 仍只在 `main.push` 执行，PR 作业不引用密钥、不同步 GitHub。
+- Kover 行覆盖率门禁：`app/build.gradle.kts` 新增 debug 变体验证规则 `minBound(33)`，低于 33% 行覆盖率时 `koverVerifyDebug` 失败阻断流水线；当前基线行 37.52%（4071 / 10851），留约 4.5 个百分点余量。
+- README 新增「CI 与覆盖率」章节，`docs/ENGINEERING.md` 同步 CI 作业、覆盖率基线与门槛、本地基线测试数。
+
+### Verification
+
+- JVM 单元测试 319 项（48 个测试类）全部通过，`:app:assembleDebug` 构建成功，`:app:ktlintCheck` 0 告警，`:app:koverVerifyDebug` 通过（行覆盖率 37.52% ≥ 33% 门槛）。
+- 覆盖率基线（2027-01-01，`:app` debug 变体）：行 37.52%（4071 / 10851）、指令 34.43%（35935 / 104367）、分支 41.45%（2869 / 6922）、方法 52.32%（664 / 1269）、类 70.20%（245 / 349）。
+- CNB 流水线实际触发与 GitHub 同步未在本轮实测（需推送后由平台执行），留待观察。
+
 ## [0.0.6] - 2027-01-01
 
 ### Added

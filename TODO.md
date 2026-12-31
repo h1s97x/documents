@@ -119,6 +119,8 @@
 
 ## 其他
 
+- [x] CI 与覆盖率门禁（0.0.7）：`.cnb.yml` 的 `main.push` 与 `main.pull_request` 均跑 testDebugUnitTest / assembleDebug / ktlintCheck / koverXmlReportDebug / koverVerifyDebug，PR 不引用密钥；Kover debug 行覆盖率门槛 `minBound(33)`（基线 37.52%，留约 4.5 个百分点余量）；README「CI 与覆盖率」与 docs/ENGINEERING.md 已同步。
+- [ ] CI 实测（0.0.7）：CNB 流水线在真实 push / PR 上的触发、Docker 构建缓存命中、koverVerifyDebug 门禁阻断效果与 sync-to-github 同步结果待推送后观察。
 - [ ] 正式签名配置与发布构建（当前仅 debug 构建，签名稍后统一处理）。
 - [x] 远端仓库与推送：已配置 CNB 远端（`origin` 指向 `https://cnb.cool/h1s97x/apps/documents.git`），0.0.2、0.0.3 每轮验证通过后推送 `main` 并用 `git ls-remote` 核对远端 SHA；远端无 tag 约定，未建 release 分支。
 - [ ] 横屏 / 平板 / 折叠屏专用布局；无障碍已为筛选胶囊、主题单选、视图切换补充选中语义，固定高度按钮 / 搜索框 / 视图切换随字体缩放增高（上限 1.5 倍，`UiMetricsTest`），TalkBack 完整标签与其余大字体页面仍待上机核对。
