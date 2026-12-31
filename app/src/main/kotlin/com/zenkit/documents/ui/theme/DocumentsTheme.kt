@@ -141,6 +141,7 @@ fun kindTone(kind: DocumentKind, palette: DocumentsPalette): KindTone = if (pale
         DocumentKind.TEXT -> KindTone(Color(0xFF2E3138), Color(0xFFB4BAC6))
         DocumentKind.MARKDOWN -> KindTone(Color(0xFF2B2547), Color(0xFFB3A2FF))
         DocumentKind.OTHER -> KindTone(Color(0xFF1C3A2B), Color(0xFF6FD69B))
+        DocumentKind.IMAGE -> KindTone(Color(0xFF2F2A1C), Color(0xFFE6C86E))
     }
 } else {
     when (kind) {
@@ -149,6 +150,7 @@ fun kindTone(kind: DocumentKind, palette: DocumentsPalette): KindTone = if (pale
         DocumentKind.TEXT -> KindTone(Color(0xFFE8EAEE), Color(0xFF4B5563))
         DocumentKind.MARKDOWN -> KindTone(Color(0xFFE7E1FB), Color(0xFF5B3FBF))
         DocumentKind.OTHER -> KindTone(Color(0xFFE1F1E6), Color(0xFF1F7A4C))
+        DocumentKind.IMAGE -> KindTone(Color(0xFFF6EFD9), Color(0xFF8A6A12))
     }
 }
 

@@ -1,10 +1,10 @@
 package com.zenkit.documents.domain
 
 /** 文档大类，决定列表徽标、筛选与可用的查看方式。 */
-enum class DocumentKind { PDF, WORD, TEXT, MARKDOWN, OTHER }
+enum class DocumentKind { PDF, WORD, TEXT, MARKDOWN, OTHER, IMAGE }
 
 /** 首页分类筛选，与 [DocumentKind] 一一对应，外加「全部」。 */
-enum class CategoryFilter { ALL, PDF, WORD, TEXT, MARKDOWN, OTHER }
+enum class CategoryFilter { ALL, PDF, WORD, TEXT, MARKDOWN, OTHER, IMAGE }
 
 enum class ViewMode { LIST, GRID }
 

@@ -27,11 +27,18 @@ object DocumentClassifier {
         "ods" to DocumentKind.OTHER,
         "odp" to DocumentKind.OTHER,
         "epub" to DocumentKind.OTHER,
+        // 图片只收录「我的文档」内的导出 / 导入产物，扫描外部目录时由 DocumentScanner 排除
+        "png" to DocumentKind.IMAGE,
+        "jpg" to DocumentKind.IMAGE,
+        "jpeg" to DocumentKind.IMAGE,
+        "webp" to DocumentKind.IMAGE,
     )
 
     fun kindOf(name: String): DocumentKind? = kindByExtension[DocumentPath.extensionOf(name)]
 
     fun isDocument(name: String): Boolean = kindOf(name) != null
+
+    fun isImage(name: String): Boolean = kindOf(name) == DocumentKind.IMAGE
 
     fun matchesFilter(kind: DocumentKind, filter: CategoryFilter): Boolean = when (filter) {
         CategoryFilter.ALL -> true
@@ -40,6 +47,7 @@ object DocumentClassifier {
         CategoryFilter.TEXT -> kind == DocumentKind.TEXT
         CategoryFilter.MARKDOWN -> kind == DocumentKind.MARKDOWN
         CategoryFilter.OTHER -> kind == DocumentKind.OTHER
+        CategoryFilter.IMAGE -> kind == DocumentKind.IMAGE
     }
 
     fun mimeOf(name: String): String = when (DocumentPath.extensionOf(name)) {
@@ -62,6 +70,9 @@ object DocumentClassifier {
         "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
         "odp" -> "application/vnd.oasis.opendocument.presentation"
         "epub" -> "application/epub+zip"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
         else -> "application/octet-stream"
     }
 }

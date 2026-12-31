@@ -1,6 +1,8 @@
 package com.zenkit.documents.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -31,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -42,6 +45,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -86,9 +92,11 @@ import com.zenkit.documents.ui.components.pressClickable
 import com.zenkit.documents.ui.theme.DocumentsPalette
 import com.zenkit.documents.ui.theme.DocumentsShapes
 import com.zenkit.documents.ui.theme.LocalDocumentsPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 
 /**
  * 文本类文档阅读器：纯文本 / Markdown / DOCX 纯文本，以及旧版格式与其他格式的不支持提示。
@@ -192,6 +200,11 @@ fun ReaderScreen(
                         lineHeightMultiplier = state.lineSpacing.multiplier,
                         scrollState = scrollState,
                     )
+
+                    content is ReaderContent.Image -> ImageDocumentView(
+                        path = content.path,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
                 // 护眼模式：在正文之上叠加一层很淡的暖色滤光，不拦截触摸与滚动
                 if (state.eyeCare && readable) {
@@ -220,7 +233,7 @@ fun ReaderScreen(
         }
         EncodingPickerDialog(
             currentEncodingName = encodingName,
-            selected = reader?.encodingOverride,
+            selected = reader.encodingOverride,
             onSelect = { encoding ->
                 encodingPickerOpen = false
                 viewModel.setEncodingOverride(encoding)
@@ -465,6 +478,73 @@ private fun EncodingOptionRow(
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.accentText,
                 fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+private sealed interface ImageLoad {
+    data object Loading : ImageLoad
+
+    data class Ready(val bitmap: ImageBitmap) : ImageLoad
+
+    data object Failed : ImageLoad
+}
+
+private const val MAX_READER_IMAGE_SIDE = 2400
+
+/** 图片阅读：按路径解码（按需降采样，避免大图 OOM），等比适配宽度并可上下滚动。 */
+@Composable
+private fun ImageDocumentView(
+    path: String,
+    modifier: Modifier = Modifier,
+) {
+    val scrollState = rememberScrollState()
+    val image by produceState<ImageLoad>(initialValue = ImageLoad.Loading, key1 = path) {
+        value = withContext(Dispatchers.IO) {
+            val decoded = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (bounds.outWidth / sample > MAX_READER_IMAGE_SIDE ||
+                    bounds.outHeight / sample > MAX_READER_IMAGE_SIDE
+                ) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?.asImageBitmap()
+            }.getOrNull()
+            if (decoded == null) ImageLoad.Failed else ImageLoad.Ready(decoded)
+        }
+    }
+    when (val load = image) {
+        ImageLoad.Loading -> Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            DocumentsLoading(
+                text = "正在读取图片…",
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+
+        ImageLoad.Failed -> Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            EmptyState(
+                title = "无法读取这张图片",
+                description = "文件可能已损坏或被移走，可返回首页刷新后重试。",
+                icon = DocIconKind.Warning,
+            )
+        }
+
+        is ImageLoad.Ready -> Column(
+            modifier = modifier
+                .verticalScroll(scrollState)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                bitmap = load.bitmap,
+                contentDescription = "图片预览",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

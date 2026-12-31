@@ -24,8 +24,23 @@ class DocumentClassifierTest {
     }
 
     @Test
+    fun recognizesImageExports() {
+        assertEquals(DocumentKind.IMAGE, DocumentClassifier.kindOf("photo.jpg"))
+        assertEquals(DocumentKind.IMAGE, DocumentClassifier.kindOf("截图.PNG"))
+        assertEquals(DocumentKind.IMAGE, DocumentClassifier.kindOf("scan.jpeg"))
+        assertEquals(DocumentKind.IMAGE, DocumentClassifier.kindOf("page.webp"))
+        assertTrue(DocumentClassifier.isImage("a.png"))
+        assertFalse(DocumentClassifier.isImage("a.pdf"))
+        assertTrue(DocumentClassifier.matchesFilter(DocumentKind.IMAGE, CategoryFilter.IMAGE))
+        assertFalse(DocumentClassifier.matchesFilter(DocumentKind.IMAGE, CategoryFilter.PDF))
+        assertEquals("image/png", DocumentClassifier.mimeOf("a.png"))
+        assertEquals("image/jpeg", DocumentClassifier.mimeOf("a.jpg"))
+        assertEquals("image/webp", DocumentClassifier.mimeOf("a.webp"))
+    }
+
+    @Test
     fun ignoresNonDocuments() {
-        assertNull(DocumentClassifier.kindOf("photo.jpg"))
+        assertNull(DocumentClassifier.kindOf("photo.gif"))
         assertNull(DocumentClassifier.kindOf("app.apk"))
         assertNull(DocumentClassifier.kindOf("noext"))
         assertNull(DocumentClassifier.kindOf(".pdf"))

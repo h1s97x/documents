@@ -18,6 +18,7 @@ class DocumentScanner(private val fs: DocumentFileSystem) {
         isCancelled: () -> Boolean = { false },
     ): DocumentIndex {
         val rootPath = DocumentPath.normalize(root)
+        val appDir = DocumentNaming.appDir(rootPath)
         val stack = ArrayDeque<String>()
         stack.addLast(rootPath)
         val visitedDirs = HashSet<String>()
@@ -46,7 +47,7 @@ class DocumentScanner(private val fs: DocumentFileSystem) {
                 val childPath = DocumentPath.normalize(child.path)
                 if (child.isDirectory) {
                     stack.addLast(childPath)
-                } else if (DocumentClassifier.isDocument(child.name)) {
+                } else if (include(child.name, childPath, appDir)) {
                     documents += DocumentEntry(
                         path = childPath,
                         name = child.name,
@@ -57,6 +58,12 @@ class DocumentScanner(private val fs: DocumentFileSystem) {
             }
         }
         return DocumentIndex(documents = documents, truncated = truncated, visitedCount = visited)
+    }
+
+    /** 图片只收录应用目录（我的文档）里的导出 / 导入产物，避免把相册、截图等整个相册都当作文档。 */
+    private fun include(name: String, path: String, appDir: String): Boolean {
+        if (DocumentClassifier.isImage(name)) return DocumentNaming.isInside(path, appDir)
+        return DocumentClassifier.isDocument(name)
     }
 
     companion object {

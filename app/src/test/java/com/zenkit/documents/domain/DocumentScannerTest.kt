@@ -66,6 +66,25 @@ class DocumentScannerTest {
     }
 
     @Test
+    fun imagesOnlyCollectedInsideAppDir() = runBlocking {
+        val appDir = DocumentNaming.appDir(root)
+        val fs = FakeDocumentFileSystem(
+            mapOf(
+                root to listOf(dir("$root/Documents"), dir("$root/DCIM"), file("$root/shot.png")),
+                "$root/Documents" to listOf(dir(appDir), file("$root/Documents/scan.jpg")),
+                appDir to listOf(file("$appDir/导出_1.png"), file("$appDir/说明.txt")),
+                "$root/DCIM" to listOf(file("$root/DCIM/photo.jpeg")),
+            ),
+        )
+        val index = DocumentScanner(fs).scan(root)
+        assertEquals(
+            setOf("$appDir/导出_1.png", "$appDir/说明.txt"),
+            index.documents.map { it.path }.toSet(),
+        )
+        assertEquals(DocumentKind.IMAGE, index.documents.first { it.name == "导出_1.png" }.kind)
+    }
+
+    @Test
     fun unreadableDirectoriesAreSkipped() = runBlocking {
         val fs = FakeDocumentFileSystem(
             mapOf(

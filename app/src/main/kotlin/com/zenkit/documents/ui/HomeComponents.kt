@@ -177,6 +177,7 @@ fun DocumentThumbnail(
             DocumentKind.TEXT -> "TXT"
             DocumentKind.MARKDOWN -> "MD"
             DocumentKind.OTHER -> "FILE"
+            DocumentKind.IMAGE -> "IMG"
         }
     }
     val shape = RoundedCornerShape(10.dp)

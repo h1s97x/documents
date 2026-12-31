@@ -27,6 +27,9 @@ class TypeCategoryTest {
         assertEquals(TypeCategory.TXT, TypeCategory.ofExtension("log"))
         assertEquals(TypeCategory.OTHER, TypeCategory.ofExtension("epub"))
         assertEquals(TypeCategory.OTHER, TypeCategory.ofExtension("bin"))
+        assertEquals(TypeCategory.IMAGE, TypeCategory.ofExtension("png"))
+        assertEquals(TypeCategory.IMAGE, TypeCategory.ofExtension("JPG"))
+        assertEquals(TypeCategory.IMAGE, TypeCategory.ofExtension("webp"))
     }
 
     @Test
@@ -42,6 +45,10 @@ class TypeCategoryTest {
             TypeCategory.available(docs),
         )
         assertEquals(listOf(TypeCategory.ALL), TypeCategory.available(emptyList()))
+        assertEquals(
+            listOf(TypeCategory.ALL, TypeCategory.PDF, TypeCategory.IMAGE),
+            TypeCategory.available(listOf(entry("a.pdf"), entry("导出_1.png"))),
+        )
     }
 
     @Test

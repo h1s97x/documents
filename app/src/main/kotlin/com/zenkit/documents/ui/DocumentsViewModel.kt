@@ -138,6 +138,9 @@ sealed interface ReaderContent {
     ) : ReaderContent
 
     data class Unsupported(val reason: UnsupportedReason) : ReaderContent
+
+    /** 图片（PDF 导出图片与导入到「我的文档」的图片）；由阅读页按路径解码展示。 */
+    data class Image(val path: String) : ReaderContent
 }
 
 /** 文本 / Markdown / Word 阅读器的加载状态。 */
@@ -1468,6 +1471,7 @@ class DocumentsViewModel(
 
         // PDF 走独立阅读器；可预览的压缩文档格式提取纯文本，其余格式提示暂不支持
         DocumentKind.PDF -> ReaderContent.Unsupported(UnsupportedReason.READ_FAILED)
+        DocumentKind.IMAGE -> ReaderContent.Image(entry.path)
         DocumentKind.OTHER -> if (OfficeTextExtractor.supports(entry.extension)) {
             textContent(repository.readOfficeDocument(entry.path))
         } else {

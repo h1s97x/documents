@@ -13,6 +13,7 @@ enum class TypeCategory(val label: String) {
     PDF("PDF"),
     TXT("TXT"),
     OTHER("其他"),
+    IMAGE("图片"),
     ;
 
     companion object {
@@ -22,6 +23,7 @@ enum class TypeCategory(val label: String) {
             "xls", "xlsx", "ods" -> XLS
             "ppt", "pptx", "odp" -> PPT
             "txt", "md", "markdown", "mdown", "log", "csv", "tsv", "json", "xml", "ini", "cfg", "conf" -> TXT
+            "png", "jpg", "jpeg", "webp" -> IMAGE
             else -> OTHER
         }
 

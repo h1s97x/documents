@@ -82,6 +82,7 @@ fun DocumentKind.label(): String = when (this) {
     DocumentKind.TEXT -> "纯文本"
     DocumentKind.MARKDOWN -> "Markdown"
     DocumentKind.OTHER -> "其他文档"
+    DocumentKind.IMAGE -> "图片"
 }
 
 fun DocumentKind.iconKind(): DocIconKind = when (this) {
@@ -90,6 +91,7 @@ fun DocumentKind.iconKind(): DocIconKind = when (this) {
     DocumentKind.TEXT -> DocIconKind.Text
     DocumentKind.MARKDOWN -> DocIconKind.Markdown
     DocumentKind.OTHER -> DocIconKind.Other
+    DocumentKind.IMAGE -> DocIconKind.Image
 }
 
 fun CategoryFilter.label(): String = when (this) {
@@ -99,6 +101,7 @@ fun CategoryFilter.label(): String = when (this) {
     CategoryFilter.TEXT -> "文本"
     CategoryFilter.MARKDOWN -> "Markdown"
     CategoryFilter.OTHER -> "其他"
+    CategoryFilter.IMAGE -> "图片"
 }
 
 fun SortOrder.label(): String = when (this) {
