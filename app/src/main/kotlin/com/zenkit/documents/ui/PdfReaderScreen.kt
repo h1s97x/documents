@@ -53,6 +53,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -166,6 +168,7 @@ fun PdfReaderScreen(
                 onOutline = { outlineOpen = true },
                 onText = { textOpen = true },
                 onInfo = { viewModel.showInfoForPath(path) },
+                onTools = { mode -> viewModel.openPdfTools(mode, paths = listOf(path)) },
                 onToggleSearch = {
                     searchOpen = !searchOpen
                     if (!searchOpen) viewModel.onPdfQueryChange("")
@@ -383,9 +386,11 @@ private fun PdfTopBar(
     onOutline: () -> Unit,
     onText: () -> Unit,
     onInfo: () -> Unit,
+    onTools: (PdfToolMode) -> Unit,
     onToggleSearch: () -> Unit,
 ) {
     val palette = LocalDocumentsPalette.current
+    var toolsMenuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -426,6 +431,42 @@ private fun PdfTopBar(
             contentDescription = "选择并复制本页文字",
             onClick = onText,
         )
+        Spacer(Modifier.width(4.dp))
+        Box {
+            HeaderIconButton(
+                icon = DocIconKind.Convert,
+                contentDescription = "PDF 工具",
+                onClick = { toolsMenuOpen = true },
+            )
+            DropdownMenu(
+                expanded = toolsMenuOpen,
+                onDismissRequest = { toolsMenuOpen = false },
+                containerColor = palette.surfaceHigh,
+                shape = DocumentsShapes.Card,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("拆分此 PDF", color = palette.text) },
+                    onClick = {
+                        toolsMenuOpen = false
+                        onTools(PdfToolMode.SPLIT)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("导出为图片", color = palette.text) },
+                    onClick = {
+                        toolsMenuOpen = false
+                        onTools(PdfToolMode.EXPORT_IMAGES)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("合并其他 PDF…", color = palette.text) },
+                    onClick = {
+                        toolsMenuOpen = false
+                        onTools(PdfToolMode.MERGE)
+                    },
+                )
+            }
+        }
         Spacer(Modifier.width(4.dp))
         HeaderIconButton(
             icon = DocIconKind.Info,

@@ -46,7 +46,41 @@ class MainActivity : ComponentActivity() {
             )
         }
         viewModel.refreshAccess()
+        handleIncomingIntent(intent)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    /** 提取外部传入的 PDF（打开 / 分享单个 / 分享多个），交给 ViewModel 导入或进入合并工具。 */
+    private fun handleIncomingIntent(intent: Intent) {
+        val uris = mutableListOf<Uri>()
+        when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data?.let { uris += it }
+            Intent.ACTION_SEND -> streamUri(intent)?.let { uris += it }
+            Intent.ACTION_SEND_MULTIPLE -> streamUris(intent)?.let { uris += it }
+        }
+        if (uris.isNotEmpty()) viewModel.onIncomingUris(uris.map { it.toString() })
+    }
+
+    private fun streamUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    private fun streamUris(intent: Intent): List<Uri>? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+        }
 
     override fun onResume() {
         super.onResume()

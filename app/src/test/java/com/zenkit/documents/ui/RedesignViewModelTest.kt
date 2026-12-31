@@ -12,6 +12,10 @@ import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.InMemoryFavoriteStore
 import com.zenkit.documents.domain.InMemorySearchHistoryStore
 import com.zenkit.documents.domain.LineSpacing
+import com.zenkit.documents.domain.PdfBatchResult
+import com.zenkit.documents.domain.PdfImageFormat
+import com.zenkit.documents.domain.PdfPageCountResult
+import com.zenkit.documents.domain.PdfStageResult
 import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
@@ -182,6 +186,15 @@ class RedesignViewModelTest {
         var readHandler: ((String) -> PlainTextResult)? = null
         var renameHandler: ((String, String) -> FileOpResult)? = null
         var moveHandler: ((String) -> FileOpResult)? = null
+        val pageCounts = mutableMapOf<String, PdfPageCountResult>()
+        var stageHandler: ((List<String>) -> PdfStageResult)? = null
+        var mergeHandler: ((List<String>, String?) -> FileOpResult)? = null
+        var splitHandler: ((String, List<List<Int>>, String?) -> PdfBatchResult)? = null
+        var exportHandler: ((String, List<Int>, PdfImageFormat, String?) -> PdfBatchResult)? = null
+        val stageCalls = mutableListOf<List<String>>()
+        val mergeCalls = mutableListOf<Pair<List<String>, String?>>()
+        val splitCalls = mutableListOf<Triple<String, List<List<Int>>, String?>>()
+        val exportCalls = mutableListOf<ExportCall>()
         val renameCalls = mutableListOf<Pair<String, String>>()
         val moveCalls = mutableListOf<String>()
         val importUris = mutableListOf<String>()
@@ -214,6 +227,40 @@ class RedesignViewModelTest {
         override fun createImagePdf(uris: List<String>): FileOpResult {
             imagePdfCalls += uris
             return imagePdfHandler(uris)
+        }
+
+        data class ExportCall(val path: String, val pages: List<Int>, val format: PdfImageFormat, val treeUri: String?)
+
+        override fun pdfPageCount(path: String): PdfPageCountResult =
+            pageCounts[path] ?: PdfPageCountResult.Unreadable
+
+        override fun stagePdfInputs(uris: List<String>): PdfStageResult {
+            stageCalls += uris
+            stageHandler?.let { return it(uris) }
+            return PdfStageResult.Failure("未设置")
+        }
+
+        override fun mergePdfs(paths: List<String>, treeUri: String?): FileOpResult {
+            mergeCalls += paths to treeUri
+            mergeHandler?.let { return it(paths, treeUri) }
+            return FileOpResult.Failure("未设置")
+        }
+
+        override fun splitPdf(path: String, pageGroups: List<List<Int>>, treeUri: String?): PdfBatchResult {
+            splitCalls += Triple(path, pageGroups, treeUri)
+            splitHandler?.let { return it(path, pageGroups, treeUri) }
+            return PdfBatchResult.Failure("未设置")
+        }
+
+        override fun exportPdfImages(
+            path: String,
+            pageIndices: List<Int>,
+            format: PdfImageFormat,
+            treeUri: String?,
+        ): PdfBatchResult {
+            exportCalls += ExportCall(path, pageIndices, format, treeUri)
+            exportHandler?.let { return it(path, pageIndices, format, treeUri) }
+            return PdfBatchResult.Failure("未设置")
         }
 
         override fun renameDocument(path: String, newName: String): FileOpResult {
@@ -528,11 +575,11 @@ class RedesignViewModelTest {
 
         val entry = repo.index.documents.first { it.name == "gbk.txt" }
         vm.openEditorFor(entry)
-        val editor = vm.state.value.editor
+        val editor = checkNotNull(vm.state.value.editor)
         assertEquals(Route.Editor, vm.state.value.route)
-        assertEquals("中文内容", editor?.content)
-        assertFalse(editor?.loading ?: true)
-        assertFalse(editor?.dirty ?: true)
+        assertEquals("中文内容", editor.content)
+        assertFalse(editor.loading)
+        assertFalse(editor.dirty)
         vm.back()
         assertEquals(Route.Home, vm.state.value.route)
     }
@@ -1209,5 +1256,236 @@ class RedesignViewModelTest {
         val existing = EditorState(path = "/root/a.txt", title = "a.txt", content = "原文", initialTitle = "a.txt", initialContent = "原文")
         assertFalse(existing.dirty)
         assertTrue(existing.copy(content = "改过").dirty)
+    }
+
+    // ---------- PDF 工具 ----------
+
+    private fun pdfToolFiles(repo: FakeRepository, vararg pages: Pair<String, Int>): FakeDocumentFiles =
+        FakeDocumentFiles(repo) { 3_000L }.apply {
+            appDir = this@RedesignViewModelTest.appDir
+            pages.forEach { (path, count) -> pageCounts[path] = PdfPageCountResult.Ok(count) }
+        }
+
+    @Test
+    fun pdfMergeOrdersSourcesAndReturnsHomeOnSuccess() {
+        val repo = FakeRepository()
+        val a = doc("a.pdf", modifiedAt = 100)
+        val b = doc("b.pdf", modifiedAt = 200)
+        repo.publish(listOf(a, b))
+        val files = pdfToolFiles(repo, a.path to 2, b.path to 3)
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+        val scanBefore = repo.scanCalls
+
+        vm.openPdfTools(PdfToolMode.MERGE, paths = listOf(a.path, b.path))
+        assertEquals(Route.PdfTools, vm.state.value.route)
+        val tools = vm.state.value.pdfTools!!
+        assertEquals(listOf(a.path, b.path), tools.sources.map { it.path })
+        assertEquals(5, tools.totalPages)
+
+        vm.movePdfToolSource(1, -1)
+        assertEquals(listOf(b.path, a.path), vm.state.value.pdfTools!!.sources.map { it.path })
+
+        files.mergeHandler = { _, _ ->
+            val entry = files.addDoc("$appDir/b-合并.pdf", "pdf", 3_000L)
+            FileOpResult.Success(entry.path, entry.name)
+        }
+        vm.runPdfMerge()
+        assertEquals(listOf(listOf(b.path, a.path) to null as String?), files.mergeCalls)
+        assertEquals(Route.Home, vm.state.value.route)
+        assertEquals(HomeTab.RECENT, vm.state.value.tab)
+        assertNull(vm.state.value.pdfTools)
+        assertEquals("已合并为：b-合并.pdf（我的文档）", vm.state.value.message)
+        assertTrue(repo.scanCalls > scanBefore)
+        assertTrue(vm.state.value.documents.any { it.name == "b-合并.pdf" })
+    }
+
+    @Test
+    fun pdfMergeRequiresTwoSourcesAndReportsFailure() {
+        val repo = FakeRepository()
+        val a = doc("a.pdf", modifiedAt = 100)
+        repo.publish(listOf(a))
+        val files = pdfToolFiles(repo, a.path to 2)
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.openPdfTools(PdfToolMode.MERGE, paths = listOf(a.path))
+        vm.runPdfMerge()
+        assertEquals("请至少添加 2 个 PDF 文件再合并", vm.state.value.message)
+        assertTrue(files.mergeCalls.isEmpty())
+
+        vm.addPdfToolUris(listOf("content://pdf/b"))
+        assertTrue(files.stageCalls.isNotEmpty())
+        assertEquals(Route.PdfTools, vm.state.value.route)
+    }
+
+    @Test
+    fun pdfToolsRejectEncryptedAndUnreadableInputs() {
+        val repo = FakeRepository()
+        val enc = doc("enc.pdf", modifiedAt = 100)
+        val bad = doc("bad.pdf", modifiedAt = 200)
+        repo.publish(listOf(enc, bad))
+        val files = FakeDocumentFiles(repo) { 3_000L }.apply {
+            pageCounts[enc.path] = PdfPageCountResult.Encrypted
+            pageCounts[bad.path] = PdfPageCountResult.Unreadable
+        }
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.openPdfTools(PdfToolMode.MERGE, paths = listOf(enc.path))
+        assertEquals("enc.pdf 已加密或受密码保护，暂不支持合并 / 拆分", vm.state.value.message)
+        assertTrue(vm.state.value.pdfTools!!.sources.isEmpty())
+        assertFalse(vm.state.value.pdfTools!!.busy)
+
+        vm.openPdfTools(PdfToolMode.SPLIT, paths = listOf(bad.path))
+        assertEquals("bad.pdf 已损坏或不是有效的 PDF 文件", vm.state.value.message)
+        assertTrue(vm.state.value.pdfTools!!.sources.isEmpty())
+    }
+
+    @Test
+    fun pdfSplitParsesRangeAndEveryPage() {
+        val repo = FakeRepository()
+        val a = doc("a.pdf", modifiedAt = 100)
+        repo.publish(listOf(a))
+        val files = pdfToolFiles(repo, a.path to 5)
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+        files.splitHandler = { _, groups, _ ->
+            PdfBatchResult.Success(
+                groups.mapIndexed { index, _ -> FileOpResult.Success("$appDir/a_$index.pdf", "a_$index.pdf") },
+            )
+        }
+
+        vm.openPdfTools(PdfToolMode.SPLIT, paths = listOf(a.path))
+        vm.runPdfSplit("1-99")
+        assertEquals("第 99 页超出范围：当前 PDF 共 5 页", vm.state.value.message)
+        assertTrue(files.splitCalls.isEmpty())
+
+        vm.runPdfSplit("1-3,5")
+        assertEquals(listOf(listOf(0, 1, 2), listOf(4)), files.splitCalls.single().second)
+        assertEquals("已将「a.pdf」拆分为 2 个文件（我的文档）", vm.state.value.message)
+        assertEquals(Route.Home, vm.state.value.route)
+
+        vm.openPdfTools(PdfToolMode.SPLIT, paths = listOf(a.path))
+        vm.runPdfSplitEveryPage()
+        assertEquals((0 until 5).map { listOf(it) }, files.splitCalls.last().second)
+        assertEquals("已将「a.pdf」拆分为 5 个文件（我的文档）", vm.state.value.message)
+    }
+
+    @Test
+    fun pdfExportImagesSupportsBlankRangeAndFormat() {
+        val repo = FakeRepository()
+        val a = doc("a.pdf", modifiedAt = 100)
+        repo.publish(listOf(a))
+        val files = pdfToolFiles(repo, a.path to 5)
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+        files.exportHandler = { _, pages, _, _ ->
+            PdfBatchResult.Success(
+                pages.mapIndexed { index, _ -> FileOpResult.Success("$appDir/a_$index.png", "a_$index.png") },
+            )
+        }
+
+        vm.openPdfTools(PdfToolMode.EXPORT_IMAGES, paths = listOf(a.path))
+        vm.runPdfExportImages("2-3", PdfImageFormat.JPEG)
+        val call = files.exportCalls.single()
+        assertEquals(listOf(1, 2), call.pages)
+        assertEquals(PdfImageFormat.JPEG, call.format)
+        assertNull(call.treeUri)
+        assertEquals("已导出 2 张JPG图片（我的文档）", vm.state.value.message)
+
+        vm.openPdfTools(PdfToolMode.EXPORT_IMAGES, paths = listOf(a.path))
+        vm.runPdfExportImages("", PdfImageFormat.PNG)
+        assertEquals((0 until 5).toList(), files.exportCalls.last().pages)
+        assertEquals("已导出 5 张PNG图片（我的文档）", vm.state.value.message)
+
+        vm.openPdfTools(PdfToolMode.EXPORT_IMAGES, paths = listOf(a.path))
+        val callsBefore = files.exportCalls.size
+        vm.runPdfExportImages("abc", PdfImageFormat.PNG)
+        assertEquals(callsBefore, files.exportCalls.size)
+        assertEquals(Route.PdfTools, vm.state.value.route)
+    }
+
+    @Test
+    fun pdfToolsBackClearsStateAndSelectionFeedsMerge() {
+        val repo = FakeRepository()
+        val a = doc("a.pdf", modifiedAt = 100)
+        val b = doc("b.pdf", modifiedAt = 200)
+        val t = doc("c.txt", modifiedAt = 300)
+        repo.publish(listOf(a, b, t))
+        val files = pdfToolFiles(repo, a.path to 1, b.path to 2)
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.openPdfTools(PdfToolMode.MERGE, paths = listOf(a.path))
+        vm.back()
+        assertEquals(Route.Home, vm.state.value.route)
+        assertNull(vm.state.value.pdfTools)
+
+        vm.enterSelection()
+        vm.selectPaths(listOf(a.path, b.path, t.path))
+        vm.openPdfToolsForSelection()
+        assertEquals(Route.PdfTools, vm.state.value.route)
+        assertEquals(listOf(a.path, b.path), vm.state.value.pdfTools!!.sources.map { it.path })
+        assertFalse(vm.state.value.selectionMode)
+
+        vm.back()
+        vm.enterSelection()
+        vm.selectPaths(listOf(t.path))
+        vm.openPdfToolsForSelection()
+        assertEquals("请至少选择 1 个 PDF 文件", vm.state.value.message)
+        assertEquals(Route.Home, vm.state.value.route)
+    }
+
+    @Test
+    fun incomingPdfImportsSingleAndStagesMultiple() {
+        val repo = FakeRepository()
+        val files = FakeDocumentFiles(repo) { 3_000L }.apply {
+            appDir = this@RedesignViewModelTest.appDir
+            importHandler = { uri ->
+                val entry = addDoc("$appDir/${uri.substringAfterLast('/')}.pdf", "pdf", 3_000L)
+                pageCounts[entry.path] = PdfPageCountResult.Ok(2)
+                FileOpResult.Success(entry.path, entry.name)
+            }
+        }
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+
+        vm.onIncomingUris(listOf("content://scan/one"))
+        assertEquals("已导入：one.pdf", vm.state.value.message)
+        assertEquals(Route.PdfReader("$appDir/one.pdf"), vm.state.value.route)
+
+        vm.back()
+        vm.onIncomingUris(listOf("content://scan/two", "content://scan/three"))
+        assertEquals(Route.PdfTools, vm.state.value.route)
+        assertEquals(PdfToolMode.MERGE, vm.state.value.pdfTools!!.mode)
+        assertEquals(
+            listOf("$appDir/two.pdf", "$appDir/three.pdf"),
+            vm.state.value.pdfTools!!.sources.map { it.path },
+        )
+        assertTrue(vm.state.value.message!!.startsWith("已导入 2 个文件"))
+    }
+
+    @Test
+    fun incomingPdfWaitsForAccessGrant() {
+        val repo = FakeRepository().apply { granted = false }
+        val files = FakeDocumentFiles(repo) { 3_000L }.apply {
+            appDir = this@RedesignViewModelTest.appDir
+            importHandler = { uri ->
+                val entry = addDoc("$appDir/${uri.substringAfterLast('/')}.pdf", "pdf", 3_000L)
+                FileOpResult.Success(entry.path, entry.name)
+            }
+        }
+        val vm = newViewModel(repository = repo, files = files)
+        vm.refreshAccess()
+        assertFalse(vm.state.value.hasAccess)
+
+        vm.onIncomingUris(listOf("content://scan/x"))
+        assertTrue(files.importUris.isEmpty())
+
+        repo.granted = true
+        vm.refreshAccess()
+        assertEquals(listOf("content://scan/x"), files.importUris)
+        assertEquals("已导入：x.pdf", vm.state.value.message)
     }
 }

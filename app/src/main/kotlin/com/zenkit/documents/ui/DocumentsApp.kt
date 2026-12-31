@@ -91,6 +91,7 @@ fun DocumentsApp(
                         )
                         Route.RecycleBin -> RecycleBinScreen(state = state, viewModel = viewModel)
                         Route.Editor -> TextEditorScreen(state = state, viewModel = viewModel)
+                        Route.PdfTools -> PdfToolsScreen(state = state, viewModel = viewModel)
                         is Route.Reader -> ReaderScreen(state = state, viewModel = viewModel)
                         is Route.PdfReader -> PdfReaderScreen(state = state, viewModel = viewModel)
                     }
@@ -126,6 +127,10 @@ fun DocumentsApp(
                 onMoveToAppDir = viewModel::moveDocumentToAppDir,
                 isFavorite = state.favorites.any { it.path == infoEntry.path },
                 onToggleFavorite = viewModel::toggleFavorite,
+                onPdfTool = { entry, mode ->
+                    viewModel.dismissInfo()
+                    viewModel.openPdfTools(mode, paths = listOf(entry.path))
+                },
             )
         }
     }
@@ -133,7 +138,7 @@ fun DocumentsApp(
 
 private fun sectionOf(route: Route): Int = when (route) {
     Route.Home -> 0
-    Route.Search, Route.About, is Route.Source, Route.RecycleBin, Route.Editor -> 1
+    Route.Search, Route.About, is Route.Source, Route.RecycleBin, Route.Editor, Route.PdfTools -> 1
     is Route.Reader -> 2
     is Route.PdfReader -> 3
 }

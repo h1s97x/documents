@@ -73,6 +73,7 @@ fun DocumentInfoSheet(
     onMoveToAppDir: ((DocumentEntry) -> Unit)? = null,
     isFavorite: Boolean = false,
     onToggleFavorite: ((DocumentEntry) -> Unit)? = null,
+    onPdfTool: ((DocumentEntry, PdfToolMode) -> Unit)? = null,
 ) {
     val palette = LocalDocumentsPalette.current
     val context = LocalContext.current
@@ -239,6 +240,35 @@ fun DocumentInfoSheet(
                     onClick = { onEdit(entry) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (entry.kind == DocumentKind.PDF && onPdfTool != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "PDF 工具",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    SecondaryPillButton(
+                        text = "拆分",
+                        onClick = { onPdfTool(entry, PdfToolMode.SPLIT) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SecondaryPillButton(
+                        text = "转图片",
+                        onClick = { onPdfTool(entry, PdfToolMode.EXPORT_IMAGES) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SecondaryPillButton(
+                        text = "合并",
+                        onClick = { onPdfTool(entry, PdfToolMode.MERGE) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             val canRename = DocumentMutations.canRename(entry.path, storageRoot)
             if (onRename != null) {

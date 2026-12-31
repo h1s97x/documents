@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zenkit.documents.data.DocumentShare
 import com.zenkit.documents.data.ShareResult
+import com.zenkit.documents.domain.DocumentKind
 import com.zenkit.documents.domain.DocumentMutations
 import com.zenkit.documents.domain.DocumentNaming
 import com.zenkit.documents.domain.DocumentSourceClassifier
@@ -80,6 +81,13 @@ fun HomeScreen(
     val imagePdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.convertImagesToPdf(uris.map { it.toString() })
     }
+    val pdfMergeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.openPdfTools(PdfToolMode.MERGE, uris = uris.map { it.toString() })
+    }
+    var pendingPdfMode by remember { mutableStateOf(PdfToolMode.SPLIT) }
+    val pdfSingleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.openPdfTools(pendingPdfMode, uris = listOf(it.toString())) }
+    }
     var newSheetOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -95,7 +103,11 @@ fun HomeScreen(
                         movableCount = state.documents.count {
                             it.path in state.selectedPaths && DocumentMutations.canMoveToAppDir(it.path, state.storageRoot)
                         },
+                        pdfCount = state.documents.count {
+                            it.path in state.selectedPaths && it.kind == DocumentKind.PDF
+                        },
                         onMoveToAppDir = viewModel::moveSelectedToAppDir,
+                        onPdfMerge = viewModel::openPdfToolsForSelection,
                         onDelete = viewModel::deleteSelected,
                         onShare = {
                             val entries = state.documents.filter { it.path in state.selectedPaths }
@@ -178,6 +190,15 @@ fun HomeScreen(
                     HomeTab.TOOLS -> ToolsTabContent(
                         onTextToPdf = { textPdfLauncher.launch(arrayOf("*/*")) },
                         onImagesToPdf = { imagePdfLauncher.launch(arrayOf("image/*")) },
+                        onPdfMerge = { pdfMergeLauncher.launch(arrayOf("application/pdf")) },
+                        onPdfSplit = {
+                            pendingPdfMode = PdfToolMode.SPLIT
+                            pdfSingleLauncher.launch(arrayOf("application/pdf"))
+                        },
+                        onPdfExport = {
+                            pendingPdfMode = PdfToolMode.EXPORT_IMAGES
+                            pdfSingleLauncher.launch(arrayOf("application/pdf"))
+                        },
                     )
                     HomeTab.MANAGE -> ManageTabContent(state, viewModel)
                 }
@@ -330,7 +351,9 @@ private fun SelectionTopBar(
 private fun SelectionActionBar(
     count: Int,
     movableCount: Int,
+    pdfCount: Int,
     onMoveToAppDir: () -> Unit,
+    onPdfMerge: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
 ) {
@@ -347,6 +370,13 @@ private fun SelectionActionBar(
             enabled = movableCount > 0,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (pdfCount > 0) {
+            SecondaryPillButton(
+                text = "合并 PDF($pdfCount)",
+                onClick = onPdfMerge,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             SecondaryPillButton(
                 text = "移入回收站",
@@ -511,6 +541,9 @@ private fun RecentTabContent(state: DocumentsUiState, viewModel: DocumentsViewMo
 private fun ToolsTabContent(
     onTextToPdf: () -> Unit,
     onImagesToPdf: () -> Unit,
+    onPdfMerge: () -> Unit,
+    onPdfSplit: () -> Unit,
+    onPdfExport: () -> Unit,
 ) {
     val palette = LocalDocumentsPalette.current
     Column(
@@ -532,6 +565,30 @@ private fun ToolsTabContent(
             color = palette.muted,
         )
         Spacer(Modifier.height(14.dp))
+        ToolCard(
+            icon = DocIconKind.Pdf,
+            title = "PDF 合并",
+            description = "多选 PDF 按顺序合并为一个文件，可调整顺序，合前显示总页数。",
+            actionLabel = "选择多个 PDF",
+            onClick = onPdfMerge,
+        )
+        Spacer(Modifier.height(12.dp))
+        ToolCard(
+            icon = DocIconKind.Convert,
+            title = "PDF 拆分",
+            description = "按页码范围（如 1-3,5,7-9）拆出新文件，或每页拆成单独文件。",
+            actionLabel = "选择 PDF",
+            onClick = onPdfSplit,
+        )
+        Spacer(Modifier.height(12.dp))
+        ToolCard(
+            icon = DocIconKind.Image,
+            title = "PDF 转图片",
+            description = "把 PDF 页面导出为 PNG / JPG 图片，可选页码范围，产物可搜索可打开。",
+            actionLabel = "选择 PDF",
+            onClick = onPdfExport,
+        )
+        Spacer(Modifier.height(12.dp))
         ToolCard(
             icon = DocIconKind.Convert,
             title = "文本 / Markdown 转 PDF",

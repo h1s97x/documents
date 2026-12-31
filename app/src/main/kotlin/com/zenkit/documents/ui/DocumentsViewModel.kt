@@ -37,9 +37,17 @@ import com.zenkit.documents.domain.MarkdownParser
 import com.zenkit.documents.domain.MdBlock
 import com.zenkit.documents.domain.NoThumbnailLoader
 import com.zenkit.documents.domain.OfficeTextExtractor
+import com.zenkit.documents.domain.PdfBatchResult
+import com.zenkit.documents.domain.PdfImageFormat
 import com.zenkit.documents.domain.PdfOutlineItem
+import com.zenkit.documents.domain.PdfPageCountResult
+import com.zenkit.documents.domain.PdfPageRange
+import com.zenkit.documents.domain.PdfRangeResult
 import com.zenkit.documents.domain.PdfSearch
 import com.zenkit.documents.domain.PdfSearchHit
+import com.zenkit.documents.domain.PdfStageResult
+import com.zenkit.documents.domain.PdfToolPlans
+import com.zenkit.documents.domain.PdfToolSource
 import com.zenkit.documents.domain.PlainTextResult
 import com.zenkit.documents.domain.ReaderSettings
 import com.zenkit.documents.domain.ReadingPosition
@@ -58,6 +66,7 @@ import com.zenkit.documents.domain.SearchHistoryStore
 import com.zenkit.documents.domain.SettingsStore
 import com.zenkit.documents.domain.SortOrder
 import com.zenkit.documents.domain.SourceGroup
+import com.zenkit.documents.domain.StagedPdf
 import com.zenkit.documents.domain.TextEncoding
 import com.zenkit.documents.domain.TextLoadResult
 import com.zenkit.documents.domain.ThemeMode
@@ -93,6 +102,36 @@ sealed interface Route {
     data object Editor : Route
     data class Reader(val path: String) : Route
     data class PdfReader(val path: String) : Route
+
+    /** PDF 工具页：合并 / 拆分 / 导出图片。 */
+    data object PdfTools : Route
+}
+
+/** PDF 工具的三种模式。 */
+enum class PdfToolMode(val label: String) {
+    MERGE("合并"),
+    SPLIT("拆分"),
+    EXPORT_IMAGES("转图片"),
+}
+
+/** PDF 工具页状态：输入源、当前操作目标与输出目录。 */
+data class PdfToolsState(
+    val mode: PdfToolMode = PdfToolMode.MERGE,
+    val sources: List<PdfToolSource> = emptyList(),
+    /** 拆分 / 导出图片作用于哪个源文件（路径）；未指定时取第一个源文件。 */
+    val targetPath: String? = null,
+    /** 用户选定的 SAF 输出目录树 URI；null 表示输出到「我的文档」。 */
+    val destinationTreeUri: String? = null,
+    val busy: Boolean = false,
+) {
+    val target: PdfToolSource?
+        get() = sources.firstOrNull { it.path == targetPath } ?: sources.firstOrNull()
+
+    val totalPages: Int
+        get() = sources.sumOf { it.pageCount }
+
+    val destinationLabel: String
+        get() = if (destinationTreeUri.isNullOrBlank()) "我的文档" else "所选目录"
 }
 
 /** 首页底部胶囊 Tab 的三段。 */
@@ -208,6 +247,8 @@ data class DocumentsUiState(
     val pdfOutline: List<PdfOutlineItem> = emptyList(),
     /** 当前打开 PDF 的每页文字（供文本选择面板复制 / 分享）；尚未提取时为 null。 */
     val pdfPages: List<String>? = null,
+    /** PDF 工具页状态；不在工具页时为 null。 */
+    val pdfTools: PdfToolsState? = null,
     val settingsOpen: Boolean = false,
     val infoEntry: DocumentEntry? = null,
     val message: String? = null,
@@ -304,6 +345,9 @@ class DocumentsViewModel(
     /** 各文档的阅读位置（最近使用在前），落盘由 [positionStore] 负责。 */
     private var positions: List<ReadingPosition> = emptyList()
 
+    /** 尚未拿到存储权限时暂存的外部传入 PDF URI，授权后自动补处理。 */
+    private var pendingIncomingUris: List<String> = emptyList()
+
     init {
         val settings = settingsStore.load()
         _state.update { s ->
@@ -365,6 +409,7 @@ class DocumentsViewModel(
         }
         if (!wasGranted) indexValid = false
         ensureIndex()
+        flushPendingIncoming()
     }
 
     /** 用户主动刷新：强制重新扫描本机文档。 */
@@ -644,6 +689,7 @@ class DocumentsViewModel(
         when (route) {
             Route.Search -> _state.update { derive(it.copy(route = Route.Home, query = "")) }
             Route.Editor -> _state.update { it.copy(route = Route.Home, editor = null, discardConfirm = false) }
+            Route.PdfTools -> _state.update { it.copy(route = Route.Home, pdfTools = null) }
             else -> _state.update {
                 it.copy(
                     route = Route.Home,
@@ -1269,6 +1315,352 @@ class DocumentsViewModel(
             _state.update { it.copy(message = parts.joinToString("，")) }
             if (moved > 0) ensureIndex(force = true)
         }
+    }
+
+    // ---------- PDF 工具：合并 / 拆分 / 导出图片 ----------
+
+    /** 进入 PDF 工具页；[uris] 为外部传入的 PDF，[paths] 为本地已有 PDF 路径。 */
+    fun openPdfTools(mode: PdfToolMode, uris: List<String> = emptyList(), paths: List<String> = emptyList()) {
+        readerJob?.cancel()
+        searchJob?.cancel()
+        outlineJob?.cancel()
+        _state.update { s ->
+            s.copy(
+                route = Route.PdfTools,
+                infoEntry = null,
+                reader = null,
+                resumePosition = null,
+                pdfSearch = null,
+                pdfOutline = emptyList(),
+                pdfPages = null,
+                pdfTools = PdfToolsState(mode = mode),
+            )
+        }
+        if (uris.isNotEmpty() || paths.isNotEmpty()) addPdfToolInputs(uris = uris, paths = paths)
+    }
+
+    /** 多选模式下把选中的 PDF 带入合并工具；未选 PDF 时仅提示。 */
+    fun openPdfToolsForSelection() {
+        val s = _state.value
+        val pdfPaths = s.documents
+            .filter { it.path in s.selectedPaths && it.kind == DocumentKind.PDF }
+            .map { it.path }
+        if (pdfPaths.isEmpty()) {
+            _state.update { it.copy(message = "请至少选择 1 个 PDF 文件") }
+            return
+        }
+        exitSelection()
+        openPdfTools(PdfToolMode.MERGE, paths = pdfPaths)
+    }
+
+    /** PDF 工具页内通过文件选择器继续添加 PDF。 */
+    fun addPdfToolUris(uris: List<String>) {
+        if (uris.isEmpty()) return
+        addPdfToolInputs(uris = uris)
+    }
+
+    private fun addPdfToolInputs(uris: List<String> = emptyList(), paths: List<String> = emptyList()) {
+        val current = _state.value.pdfTools ?: return
+        if (current.busy) return
+        setPdfToolsBusy(true)
+        workScope.launch {
+            val result: PdfStageResult = withContext(io) {
+                if (uris.isNotEmpty()) {
+                    documentFiles.stagePdfInputs(uris)
+                } else {
+                    val staged = mutableListOf<StagedPdf>()
+                    var failure: PdfStageResult.Failure? = null
+                    for (path in paths) {
+                        val name = DocumentPath.nameOf(path)
+                        when (val count = documentFiles.pdfPageCount(path)) {
+                            is PdfPageCountResult.Ok -> staged += StagedPdf(path, name, count.pageCount)
+                            PdfPageCountResult.Encrypted -> {
+                                failure = PdfStageResult.Failure("$name 已加密或受密码保护，暂不支持合并 / 拆分")
+                                break
+                            }
+                            PdfPageCountResult.Unreadable -> {
+                                failure = PdfStageResult.Failure("$name 已损坏或不是有效的 PDF 文件")
+                                break
+                            }
+                        }
+                    }
+                    failure ?: PdfStageResult.Success(staged)
+                }
+            }
+            if (!isActive) return@launch
+            _state.update { s ->
+                val tools = s.pdfTools ?: return@update s
+                when (result) {
+                    is PdfStageResult.Failure ->
+                        s.copy(pdfTools = tools.copy(busy = false), message = result.message)
+                    is PdfStageResult.Success -> {
+                        val seen = tools.sources.mapTo(HashSet()) { it.path }
+                        val added = result.items.filter { seen.add(it.path) }.map {
+                            PdfToolSource(path = it.path, name = it.name, pageCount = it.pageCount)
+                        }
+                        val merged = tools.sources + added
+                        s.copy(
+                            pdfTools = tools.copy(
+                                sources = merged,
+                                targetPath = tools.targetPath ?: merged.firstOrNull()?.path,
+                                busy = false,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 从输入列表中移除一个 PDF（同时清理暂存文件引用）。 */
+    fun removePdfToolSource(path: String) {
+        _state.update { s ->
+            val tools = s.pdfTools ?: return@update s
+            if (tools.busy) return@update s
+            val remaining = tools.sources.filterNot { it.path == path }
+            val nextTarget = tools.targetPath?.takeIf { t -> remaining.any { it.path == t } }
+                ?: remaining.firstOrNull()?.path
+            s.copy(pdfTools = tools.copy(sources = remaining, targetPath = nextTarget))
+        }
+    }
+
+    /** 调整合并顺序：把 [index] 处的文件上移 / 下移 [delta] 位。 */
+    fun movePdfToolSource(index: Int, delta: Int) {
+        _state.update { s ->
+            val tools = s.pdfTools ?: return@update s
+            if (tools.busy) return@update s
+            val moved = PdfToolPlans.moveSource(tools.sources, index, delta)
+            if (moved == tools.sources) s else s.copy(pdfTools = tools.copy(sources = moved))
+        }
+    }
+
+    /** 拆分 / 导出图片前选择当前操作的源文件。 */
+    fun selectPdfToolTarget(path: String) {
+        _state.update { s ->
+            val tools = s.pdfTools ?: return@update s
+            if (tools.busy || tools.sources.none { it.path == path }) {
+                s
+            } else {
+                s.copy(pdfTools = tools.copy(targetPath = path))
+            }
+        }
+    }
+
+    fun setPdfToolMode(mode: PdfToolMode) {
+        _state.update { s ->
+            val tools = s.pdfTools ?: return@update s
+            if (tools.busy || tools.mode == mode) s else s.copy(pdfTools = tools.copy(mode = mode))
+        }
+    }
+
+    /** 切换输出目录：null 表示「我的文档」，否则为用户通过系统目录选择器选定的 SAF 目录树。 */
+    fun setPdfToolDestination(treeUri: String?) {
+        _state.update { s ->
+            val tools = s.pdfTools ?: return@update s
+            if (tools.busy) s else s.copy(pdfTools = tools.copy(destinationTreeUri = treeUri))
+        }
+    }
+
+    /** 合并：按当前顺序把所有输入合并为一个 PDF。 */
+    fun runPdfMerge() {
+        val tools = _state.value.pdfTools ?: return
+        if (tools.busy) return
+        val sources = tools.sources
+        if (sources.size < 2) {
+            _state.update { it.copy(message = "请至少添加 2 个 PDF 文件再合并") }
+            return
+        }
+        val invalid = sources.firstOrNull { !it.valid }
+        if (invalid != null) {
+            _state.update { it.copy(message = "「${invalid.name}」没有可读取的页面，无法合并") }
+            return
+        }
+        val treeUri = tools.destinationTreeUri
+        setPdfToolsBusy(true)
+        workScope.launch {
+            val result = withContext(io) { documentFiles.mergePdfs(sources.map { it.path }, treeUri) }
+            if (!isActive) return@launch
+            when (result) {
+                is FileOpResult.Success -> finishPdfTool("已合并为：${result.name}（${destinationLabel(treeUri)}）")
+                is FileOpResult.Failure -> failPdfTool(result.message)
+            }
+        }
+    }
+
+    /** 按页码范围拆分：每个区间拆成一个文件（如 1-3,5,7-9）。 */
+    fun runPdfSplit(rangeText: String) {
+        val tools = _state.value.pdfTools ?: return
+        if (tools.busy) return
+        val target = tools.target
+        if (target == null || !target.valid) {
+            _state.update { it.copy(message = "请先选择要拆分的 PDF 文件") }
+            return
+        }
+        val segments = when (val parsed = PdfPageRange.parse(rangeText, target.pageCount)) {
+            is PdfRangeResult.Success -> parsed.segments
+            is PdfRangeResult.Failure -> {
+                _state.update { it.copy(message = parsed.message) }
+                return
+            }
+        }
+        if (segments.size > PdfToolPlans.SPLIT_MAX_OUTPUTS) {
+            _state.update {
+                it.copy(message = "拆分出的文件过多（上限 ${PdfToolPlans.SPLIT_MAX_OUTPUTS} 个），请减少分段")
+            }
+            return
+        }
+        executePdfSplit(target, segments.map { it.pages }, "已将「${target.name}」拆分为 ${segments.size} 个文件")
+    }
+
+    /** 每页拆成单独文件。 */
+    fun runPdfSplitEveryPage() {
+        val tools = _state.value.pdfTools ?: return
+        if (tools.busy) return
+        val target = tools.target
+        if (target == null || !target.valid) {
+            _state.update { it.copy(message = "请先选择要拆分的 PDF 文件") }
+            return
+        }
+        if (target.pageCount > PdfToolPlans.SPLIT_MAX_OUTPUTS) {
+            _state.update {
+                it.copy(
+                    message = "页数过多（共 ${target.pageCount} 页，每页拆分上限 ${PdfToolPlans.SPLIT_MAX_OUTPUTS} 个文件），请改用按范围拆分",
+                )
+            }
+            return
+        }
+        val groups = (0 until target.pageCount).map { listOf(it) }
+        executePdfSplit(target, groups, "已将「${target.name}」拆分为 ${target.pageCount} 个文件")
+    }
+
+    private fun executePdfSplit(target: PdfToolSource, groups: List<List<Int>>, successMessage: String) {
+        val treeUri = _state.value.pdfTools?.destinationTreeUri
+        setPdfToolsBusy(true)
+        workScope.launch {
+            val result = withContext(io) { documentFiles.splitPdf(target.path, groups, treeUri) }
+            if (!isActive) return@launch
+            when (result) {
+                is PdfBatchResult.Success -> finishPdfTool("$successMessage（${destinationLabel(treeUri)}）")
+                is PdfBatchResult.Failure -> failPdfTool(result.message)
+            }
+        }
+    }
+
+    /** 导出图片：[rangeText] 留空表示全部页，否则按页码范围解析；格式支持 PNG / JPG。 */
+    fun runPdfExportImages(rangeText: String, format: PdfImageFormat) {
+        val tools = _state.value.pdfTools ?: return
+        if (tools.busy) return
+        val target = tools.target
+        if (target == null || !target.valid) {
+            _state.update { it.copy(message = "请先选择要导出图片的 PDF 文件") }
+            return
+        }
+        val pageIndices = if (rangeText.isBlank()) {
+            (0 until target.pageCount).toList()
+        } else {
+            when (val parsed = PdfPageRange.parse(rangeText, target.pageCount)) {
+                is PdfRangeResult.Success -> parsed.segments.flatMap { it.pages }
+                is PdfRangeResult.Failure -> {
+                    _state.update { it.copy(message = parsed.message) }
+                    return
+                }
+            }
+        }
+        if (pageIndices.isEmpty()) {
+            _state.update { it.copy(message = "请先选择要导出的页面") }
+            return
+        }
+        if (pageIndices.size > PdfToolPlans.EXPORT_MAX_IMAGES) {
+            _state.update {
+                it.copy(message = "导出的图片过多（上限 ${PdfToolPlans.EXPORT_MAX_IMAGES} 张），请缩小页码范围")
+            }
+            return
+        }
+        val treeUri = tools.destinationTreeUri
+        setPdfToolsBusy(true)
+        workScope.launch {
+            val result = withContext(io) { documentFiles.exportPdfImages(target.path, pageIndices, format, treeUri) }
+            if (!isActive) return@launch
+            when (result) {
+                is PdfBatchResult.Success ->
+                    finishPdfTool("已导出 ${result.items.size} 张${format.label}图片（${destinationLabel(treeUri)}）")
+                is PdfBatchResult.Failure -> failPdfTool(result.message)
+            }
+        }
+    }
+
+    private fun setPdfToolsBusy(busy: Boolean) {
+        _state.update { s -> s.pdfTools?.let { s.copy(pdfTools = it.copy(busy = busy)) } ?: s }
+    }
+
+    private fun failPdfTool(message: String) {
+        _state.update { s ->
+            s.pdfTools?.let { s.copy(pdfTools = it.copy(busy = false), message = message) } ?: s
+        }
+    }
+
+    /** 工具完成后回到首页「最近」并强制重扫，让新生成的产物立刻出现在列表里。 */
+    private fun finishPdfTool(message: String) {
+        _state.update { s ->
+            derive(
+                s.copy(
+                    route = Route.Home,
+                    tab = HomeTab.RECENT,
+                    pdfTools = null,
+                    selectionMode = false,
+                    selectedPaths = emptySet(),
+                    message = message,
+                ),
+            )
+        }
+        ensureIndex(force = true)
+    }
+
+    private fun destinationLabel(treeUri: String?): String =
+        if (treeUri.isNullOrBlank()) "我的文档" else "所选目录"
+
+    // ---------- 外部传入的 PDF（系统分享 / 打开 / scanner 导出） ----------
+
+    /** 接收外部传入的 PDF（content:// 或 file://）：授权后立即导入，未授权时先暂存待授权补处理。 */
+    fun onIncomingUris(uris: List<String>) {
+        val cleaned = uris.filter { it.isNotBlank() }
+        if (cleaned.isEmpty()) return
+        if (!repository.hasAccess()) {
+            pendingIncomingUris = (pendingIncomingUris + cleaned).distinct()
+            refreshAccess()
+            return
+        }
+        workScope.launch {
+            val results = withContext(io) {
+                cleaned.map { uri -> documentFiles.importFromUri(uri) }
+            }
+            if (!isActive) return@launch
+            val successes = results.filterIsInstance<FileOpResult.Success>()
+            val firstFailure = results.filterIsInstance<FileOpResult.Failure>().firstOrNull()?.message
+            when {
+                successes.isEmpty() -> _state.update { it.copy(message = firstFailure ?: "无法打开传入的 PDF") }
+                successes.size == 1 -> {
+                    val item = successes.single()
+                    val entry = fileEntry(item.path)
+                    _state.update { it.copy(message = "已导入：${item.name}") }
+                    openDocument(entry)
+                    ensureIndex(force = true)
+                }
+                else -> {
+                    val partial = firstFailure?.let { "（部分文件未能导入：$it）" }.orEmpty()
+                    _state.update { it.copy(message = "已导入 ${successes.size} 个文件，可直接合并$partial") }
+                    openPdfTools(PdfToolMode.MERGE, paths = successes.map { it.path })
+                    ensureIndex(force = true)
+                }
+            }
+        }
+    }
+
+    private fun flushPendingIncoming() {
+        if (pendingIncomingUris.isEmpty() || !repository.hasAccess()) return
+        val pending = pendingIncomingUris
+        pendingIncomingUris = emptyList()
+        onIncomingUris(pending)
     }
 
     /** 展示一次性提示（如批量分享失败原因）。 */

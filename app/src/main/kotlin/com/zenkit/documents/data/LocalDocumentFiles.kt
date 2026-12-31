@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.zenkit.documents.domain.DocumentClassifier
 import com.zenkit.documents.domain.DocumentFiles
@@ -19,8 +20,21 @@ import com.zenkit.documents.domain.DocumentPath
 import com.zenkit.documents.domain.EncodingDetector
 import com.zenkit.documents.domain.FileOpResult
 import com.zenkit.documents.domain.MarkdownPlainText
+import com.zenkit.documents.domain.PdfAssembleResult
+import com.zenkit.documents.domain.PdfBatchResult
+import com.zenkit.documents.domain.PdfImageFormat
+import com.zenkit.documents.domain.PdfInspection
+import com.zenkit.documents.domain.PdfPageAssembler
+import com.zenkit.documents.domain.PdfPageCountResult
+import com.zenkit.documents.domain.PdfPageSource
+import com.zenkit.documents.domain.PdfSplitAssembleResult
+import com.zenkit.documents.domain.PdfStageResult
 import com.zenkit.documents.domain.PdfTextLayout
+import com.zenkit.documents.domain.PdfToolPlans
 import com.zenkit.documents.domain.PlainTextResult
+import com.zenkit.documents.domain.StagedPdf
+import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -44,8 +58,10 @@ class LocalDocumentFiles(
 
     override fun importFromUri(uri: String): FileOpResult {
         val parsed = Uri.parse(uri)
-        val rawName = queryDisplayName(parsed) ?: parsed.lastPathSegment?.substringAfterLast('/')
-        if (rawName.isNullOrBlank()) return FileOpResult.Failure("无法读取所选文件的名称")
+        val displayName = queryDisplayName(parsed) ?: parsed.lastPathSegment?.substringAfterLast('/')
+        if (displayName.isNullOrBlank()) return FileOpResult.Failure("无法读取所选文件的名称")
+        // 部分文件选择器 / scanner 传入的展示名不带扩展名，按 MIME 补上 .pdf 后再判断类型
+        val rawName = withPdfExtensionIfNeeded(parsed, displayName)
         if (!DocumentClassifier.isDocument(rawName)) {
             return FileOpResult.Failure("不支持的文档类型：$rawName")
         }
@@ -86,7 +102,7 @@ class LocalDocumentFiles(
             val dir = appDir()
             val overwrite = !path.isNullOrBlank() && File(path).isFile
             val target = if (overwrite) {
-                File(path!!)
+                File(path)
             } else {
                 val desired = DocumentNaming.ensureTextFileName(name)
                 val unique = DocumentNaming.uniqueName(desired, dir.list()?.toList().orEmpty())
@@ -220,8 +236,8 @@ class LocalDocumentFiles(
             val area = RectF(
                 PAGE_MARGIN,
                 PAGE_MARGIN,
-                (PAGE_WIDTH - PAGE_MARGIN).toFloat(),
-                (PAGE_HEIGHT - PAGE_MARGIN).toFloat(),
+                PAGE_WIDTH - PAGE_MARGIN,
+                PAGE_HEIGHT - PAGE_MARGIN,
             )
             // 逐张解码 → 绘制 → 立即回收，任意时刻只占一张图片的内存，避免多图 OOM
             for (uri in uris) {
@@ -277,6 +293,323 @@ class LocalDocumentFiles(
             } catch (_: Exception) {
             }
         }
+    }
+
+    override fun pdfPageCount(path: String): PdfPageCountResult = readPdfPageCount(File(path))
+
+    override fun stagePdfInputs(uris: List<String>): PdfStageResult {
+        if (uris.isEmpty()) return PdfStageResult.Failure("未选择 PDF 文件")
+        val cacheDir = File(appContext.cacheDir, PDF_CACHE_DIR)
+        try {
+            cacheDir.deleteRecursively()
+            cacheDir.mkdirs()
+        } catch (_: Exception) {
+            return PdfStageResult.Failure("无法准备缓存目录，请重试")
+        }
+        val staged = mutableListOf<StagedPdf>()
+        val taken = mutableListOf<String>()
+        for (uri in uris) {
+            val parsed = Uri.parse(uri)
+            val rawName = queryDisplayName(parsed) ?: parsed.lastPathSegment?.substringAfterLast('/')
+            if (rawName.isNullOrBlank()) {
+                cacheDir.deleteRecursively()
+                return PdfStageResult.Failure("无法读取所选文件的名称")
+            }
+            val fileName = if (DocumentPath.extensionOf(rawName) == "pdf") rawName else "$rawName.pdf"
+            val safeName = DocumentNaming.uniqueName(DocumentNaming.sanitizeFileName(fileName), taken)
+            val file = File(cacheDir, safeName)
+            try {
+                val input = appContext.contentResolver.openInputStream(parsed)
+                    ?: throw IllegalStateException("open failed")
+                input.use { source ->
+                    file.outputStream().use { sink -> copyLimited(source, sink, MAX_TOOL_PDF_BYTES) }
+                }
+                if (!file.isFile || file.length() == 0L) throw IllegalStateException("empty")
+            } catch (_: FileTooLargeException) {
+                cacheDir.deleteRecursively()
+                return PdfStageResult.Failure(
+                    "文件过大（上限 ${MAX_TOOL_PDF_BYTES / (1024 * 1024)} MB），无法处理：$rawName",
+                )
+            } catch (_: Exception) {
+                cacheDir.deleteRecursively()
+                return PdfStageResult.Failure("无法读取所选文件：$rawName")
+            }
+            when (val count = readPdfPageCount(file)) {
+                is PdfPageCountResult.Ok -> {
+                    taken += safeName
+                    staged += StagedPdf(DocumentPath.normalize(file.absolutePath), safeName, count.pageCount)
+                }
+                PdfPageCountResult.Encrypted -> {
+                    cacheDir.deleteRecursively()
+                    return PdfStageResult.Failure("$rawName 已加密或受密码保护，暂不支持合并 / 拆分")
+                }
+                PdfPageCountResult.Unreadable -> {
+                    cacheDir.deleteRecursively()
+                    return PdfStageResult.Failure("$rawName 已损坏或不是有效的 PDF 文件")
+                }
+            }
+        }
+        return PdfStageResult.Success(staged)
+    }
+
+    override fun mergePdfs(paths: List<String>, treeUri: String?): FileOpResult {
+        if (paths.isEmpty()) return FileOpResult.Failure("没有可合并的 PDF 文件")
+        val sources = mutableListOf<PdfPageSource>()
+        var totalBytes = 0L
+        for (path in paths) {
+            val file = File(path)
+            if (!file.isFile) return FileOpResult.Failure("文件不存在：${DocumentPath.nameOf(path)}")
+            if (file.length() > MAX_TOOL_PDF_BYTES) {
+                return FileOpResult.Failure("${file.name} 过大（上限 ${MAX_TOOL_PDF_BYTES / (1024 * 1024)} MB），无法合并")
+            }
+            totalBytes += file.length()
+            if (totalBytes > MAX_MERGE_TOTAL_BYTES) {
+                return FileOpResult.Failure(
+                    "待合并文件总大小过大（上限 ${MAX_MERGE_TOTAL_BYTES / (1024 * 1024)} MB）",
+                )
+            }
+            val bytes = try {
+                file.readBytes()
+            } catch (_: Exception) {
+                return FileOpResult.Failure("无法读取：${file.name}")
+            }
+            sources += PdfPageSource(bytes)
+        }
+        val location = resolveOutputLocation(treeUri) ?: return FileOpResult.Failure(TREE_UNAVAILABLE_MESSAGE)
+        val existing = existingOutputNames(location) ?: return FileOpResult.Failure(TREE_UNAVAILABLE_MESSAGE)
+        return when (val assembled = PdfPageAssembler.build(sources)) {
+            is PdfAssembleResult.Failure -> FileOpResult.Failure(assembled.message)
+            is PdfAssembleResult.Success -> {
+                val name = PdfToolPlans.mergeOutputName(DocumentPath.nameOf(paths.first()), existing)
+                when (val written = writeOutputs(location, listOf(name to assembled.bytes))) {
+                    is PdfBatchResult.Success -> written.items.first()
+                    is PdfBatchResult.Failure -> FileOpResult.Failure(written.message)
+                }
+            }
+        }
+    }
+
+    override fun splitPdf(path: String, pageGroups: List<List<Int>>, treeUri: String?): PdfBatchResult {
+        val groups = pageGroups.map { it.sorted() }
+        if (groups.isEmpty() || groups.any { it.isEmpty() }) return PdfBatchResult.Failure("未选择任何页面")
+        if (groups.size > PdfToolPlans.SPLIT_MAX_OUTPUTS) {
+            return PdfBatchResult.Failure("拆分出的文件过多（上限 ${PdfToolPlans.SPLIT_MAX_OUTPUTS} 个）")
+        }
+        val file = File(path)
+        if (!file.isFile) return PdfBatchResult.Failure("PDF 文件不存在或已被移走")
+        if (file.length() > MAX_TOOL_PDF_BYTES) {
+            return PdfBatchResult.Failure("文件过大（上限 ${MAX_TOOL_PDF_BYTES / (1024 * 1024)} MB），无法拆分")
+        }
+        val bytes = try {
+            file.readBytes()
+        } catch (_: Exception) {
+            return PdfBatchResult.Failure("无法读取 PDF 文件")
+        }
+        val location = resolveOutputLocation(treeUri) ?: return PdfBatchResult.Failure(TREE_UNAVAILABLE_MESSAGE)
+        val existing = existingOutputNames(location) ?: return PdfBatchResult.Failure(TREE_UNAVAILABLE_MESSAGE)
+        return when (val assembled = PdfPageAssembler.split(bytes, groups)) {
+            is PdfSplitAssembleResult.Failure -> PdfBatchResult.Failure(assembled.message)
+            is PdfSplitAssembleResult.Success -> {
+                val plan = PdfToolPlans.splitByGroups(DocumentPath.nameOf(path), groups, existing)
+                writeOutputs(
+                    location,
+                    plan.outputs.mapIndexed { index, output -> output.name to assembled.documents[index] },
+                )
+            }
+        }
+    }
+
+    override fun exportPdfImages(
+        path: String,
+        pageIndices: List<Int>,
+        format: PdfImageFormat,
+        treeUri: String?,
+    ): PdfBatchResult {
+        if (pageIndices.isEmpty()) return PdfBatchResult.Failure("未选择任何页面")
+        if (pageIndices.size > PdfToolPlans.EXPORT_MAX_IMAGES) {
+            return PdfBatchResult.Failure("导出的图片过多（上限 ${PdfToolPlans.EXPORT_MAX_IMAGES} 张）")
+        }
+        val file = File(path)
+        if (!file.isFile) return PdfBatchResult.Failure("PDF 文件不存在或已被移走")
+        val location = resolveOutputLocation(treeUri) ?: return PdfBatchResult.Failure(TREE_UNAVAILABLE_MESSAGE)
+        val existing = existingOutputNames(location) ?: return PdfBatchResult.Failure(TREE_UNAVAILABLE_MESSAGE)
+        val plan = PdfToolPlans.imageOutputs(DocumentPath.nameOf(path), pageIndices, format, existing)
+        val session = PdfSession.open(file)
+            ?: return PdfBatchResult.Failure("无法打开 PDF 文件，可能已损坏或受密码保护")
+        val outputs = mutableListOf<Pair<String, ByteArray>>()
+        try {
+            for (output in plan) {
+                val bitmap = runBlocking { session.renderPage(output.pageIndex, EXPORT_IMAGE_WIDTH) }
+                    ?: return PdfBatchResult.Failure("第 ${output.pageNumber} 页渲染失败")
+                val bytes = try {
+                    val out = ByteArrayOutputStream()
+                    val compressFormat =
+                        if (format == PdfImageFormat.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                    if (!bitmap.compress(compressFormat, JPEG_QUALITY, out)) {
+                        return PdfBatchResult.Failure("第 ${output.pageNumber} 页导出失败")
+                    }
+                    out.toByteArray()
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+                outputs += output.name to bytes
+            }
+        } finally {
+            session.close()
+        }
+        return writeOutputs(location, outputs)
+    }
+
+    private fun readPdfPageCount(file: File): PdfPageCountResult {
+        if (!file.isFile) return PdfPageCountResult.Unreadable
+        val rendererCount = try {
+            PdfSession.open(file)?.let { session ->
+                try {
+                    session.pageCount
+                } finally {
+                    session.close()
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (rendererCount != null && rendererCount > 0) return PdfPageCountResult.Ok(rendererCount)
+        if (file.length() > MAX_INSPECT_BYTES) return PdfPageCountResult.Unreadable
+        return try {
+            when (val inspection = PdfPageAssembler.inspect(file.readBytes())) {
+                is PdfInspection.Ok ->
+                    if (inspection.pageCount > 0) {
+                        PdfPageCountResult.Ok(inspection.pageCount)
+                    } else {
+                        PdfPageCountResult.Unreadable
+                    }
+                PdfInspection.Encrypted -> PdfPageCountResult.Encrypted
+                PdfInspection.Invalid -> PdfPageCountResult.Unreadable
+            }
+        } catch (_: Exception) {
+            PdfPageCountResult.Unreadable
+        }
+    }
+
+    private fun withPdfExtensionIfNeeded(uri: Uri, rawName: String): String {
+        if (DocumentPath.extensionOf(rawName).isNotEmpty()) return rawName
+        val mime = try {
+            appContext.contentResolver.getType(uri)
+        } catch (_: Exception) {
+            null
+        }
+        return if (mime == "application/pdf") "$rawName.pdf" else rawName
+    }
+
+    private sealed interface OutputLocation {
+        data class AppDir(val dir: File) : OutputLocation
+
+        data class Tree(val treeUri: Uri) : OutputLocation
+    }
+
+    private fun resolveOutputLocation(treeUri: String?): OutputLocation? = try {
+        if (treeUri.isNullOrBlank()) {
+            OutputLocation.AppDir(appDir())
+        } else {
+            val parsed = Uri.parse(treeUri)
+            if (DocumentsContract.getTreeDocumentId(parsed).isNullOrBlank()) null else OutputLocation.Tree(parsed)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun existingOutputNames(location: OutputLocation): List<String>? = when (location) {
+        is OutputLocation.AppDir -> location.dir.list()?.toList().orEmpty()
+        is OutputLocation.Tree -> try {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                location.treeUri,
+                DocumentsContract.getTreeDocumentId(location.treeUri),
+            )
+            val names = mutableListOf<String>()
+            appContext.contentResolver.query(
+                children,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    cursor.getString(0)?.let { names += it }
+                }
+            }
+            names
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeOutputs(location: OutputLocation, outputs: List<Pair<String, ByteArray>>): PdfBatchResult {
+        if (outputs.isEmpty()) return PdfBatchResult.Success(emptyList())
+        return when (location) {
+            is OutputLocation.AppDir -> writeAppDirOutputs(location.dir, outputs)
+            is OutputLocation.Tree -> writeTreeOutputs(location.treeUri, outputs)
+        }
+    }
+
+    private fun writeAppDirOutputs(dir: File, outputs: List<Pair<String, ByteArray>>): PdfBatchResult {
+        val staged = mutableListOf<Pair<File, File>>()
+        val committed = mutableListOf<File>()
+        return try {
+            for ((name, bytes) in outputs) {
+                val target = File(dir, name)
+                val tmp = File(dir, ".$name.tmp")
+                tmp.outputStream().use { it.write(bytes) }
+                staged += tmp to target
+            }
+            for ((tmp, target) in staged) {
+                if (!tmp.renameTo(target)) throw IllegalStateException("rename failed")
+                committed += target
+            }
+            PdfBatchResult.Success(
+                outputs.map { (name, _) ->
+                    FileOpResult.Success(DocumentPath.normalize(File(dir, name).absolutePath), name)
+                },
+            )
+        } catch (_: Exception) {
+            staged.forEach { (tmp, _) -> tmp.delete() }
+            committed.forEach { it.delete() }
+            PdfBatchResult.Failure(WRITE_FAILED_MESSAGE)
+        }
+    }
+
+    private fun writeTreeOutputs(treeUri: Uri, outputs: List<Pair<String, ByteArray>>): PdfBatchResult {
+        val resolver = appContext.contentResolver
+        val created = mutableListOf<Pair<Uri, String>>()
+        return try {
+            val parent = DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
+            for ((name, bytes) in outputs) {
+                val uri = DocumentsContract.createDocument(resolver, parent, mimeTypeOf(name), name)
+                    ?: throw IllegalStateException("create failed")
+                created += uri to name
+                val sink = resolver.openOutputStream(uri) ?: throw IllegalStateException("open failed")
+                sink.use { it.write(bytes) }
+            }
+            PdfBatchResult.Success(created.map { (uri, name) -> FileOpResult.Success(uri.toString(), name) })
+        } catch (_: Exception) {
+            created.forEach { (uri, _) ->
+                try {
+                    DocumentsContract.deleteDocument(resolver, uri)
+                } catch (_: Exception) {
+                    // 忽略清理失败
+                }
+            }
+            PdfBatchResult.Failure(WRITE_FAILED_MESSAGE)
+        }
+    }
+
+    private fun mimeTypeOf(name: String): String = when (DocumentPath.extensionOf(name)) {
+        "pdf" -> "application/pdf"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        else -> "application/octet-stream"
     }
 
     private fun writeTextPdf(target: File, pages: List<List<String>>) {
@@ -358,6 +691,14 @@ class LocalDocumentFiles(
     private companion object {
         const val MAX_IMPORT_BYTES = 128L * 1024 * 1024
         const val MAX_TEXT_TO_PDF_BYTES = 4L * 1024 * 1024
+        const val MAX_TOOL_PDF_BYTES = 64L * 1024 * 1024
+        const val MAX_MERGE_TOTAL_BYTES = 200L * 1024 * 1024
+        const val MAX_INSPECT_BYTES = 16L * 1024 * 1024
+        const val EXPORT_IMAGE_WIDTH = 1600
+        const val JPEG_QUALITY = 90
+        const val PDF_CACHE_DIR = "pdf_tools"
+        const val WRITE_FAILED_MESSAGE = "写入失败，请检查存储空间或目录权限后重试"
+        const val TREE_UNAVAILABLE_MESSAGE = "无法访问所选目录，请重新选择输出目录"
         const val MAX_IMAGE_PDF_PAGES = 50
         const val MAX_IMAGE_SIDE = 2400
         const val PAGE_WIDTH = 595
